@@ -248,6 +248,7 @@ async fn check_refs(
     org: Uuid,
     legal_employer_id: Uuid,
     home_location_id: Option<Uuid>,
+    department_id: Option<Uuid>,
     manager_id: Option<Uuid>,
 ) -> Result<()> {
     let mut errs = Vec::new();
@@ -259,6 +260,11 @@ async fn check_refs(
     {
         errs.push(FieldError::new("home_location_id", "does not exist"));
     }
+    if let Some(id) = department_id
+        && !exists(&mut *conn, "departments", org, id).await?
+    {
+        errs.push(FieldError::new("department_id", "does not exist"));
+    }
     if let Some(id) = manager_id
         && !exists(&mut *conn, "workers", org, id).await?
     {
@@ -269,6 +275,22 @@ async fn check_refs(
     } else {
         Err(Error::Validation(errs))
     }
+}
+
+/// Checks custom field values against the organization's active worker field definitions (WP-105).
+/// Runs before the transaction opens: it reads through the pool.
+async fn validate_custom_fields(
+    store: &Store,
+    org: Uuid,
+    values: &serde_json::Map<String, serde_json::Value>,
+) -> Result<()> {
+    let defs = crate::custom_fields::active_defs_for(
+        store,
+        org,
+        hrms_core::custom_fields::CustomEntity::Worker,
+    )
+    .await?;
+    hrms_core::custom_fields::validate_values(&defs, values)
 }
 
 fn trim_opt(s: Option<String>) -> Option<String> {
@@ -320,12 +342,14 @@ pub async fn create_worker(store: &Store, actor: &Actor, input: NewWorker) -> Re
         created_at: t,
         updated_at: t,
     };
+    validate_custom_fields(store, actor.organization_id, &w.custom_fields).await?;
     let mut tx = store.begin().await?;
     check_refs(
         &mut tx,
         actor.organization_id,
         w.legal_employer_id,
         w.home_location_id,
+        w.department_id,
         w.manager_id,
     )
     .await?;
@@ -405,6 +429,9 @@ pub async fn update_worker_profile(
         actor.require(Permission::WorkersWrite)?;
     }
     validate_update_worker_profile(&input)?;
+    if let Some(values) = &input.custom_fields {
+        validate_custom_fields(store, actor.organization_id, values).await?;
+    }
     let mut tx = store.begin().await?;
     let before = load_worker(&mut tx, actor.organization_id, id).await?;
     let mut after = before.clone();
@@ -497,6 +524,7 @@ pub async fn apply_employment_change(
         actor.organization_id,
         after.legal_employer_id,
         after.home_location_id,
+        after.department_id,
         after.manager_id,
     )
     .await?;
@@ -1330,5 +1358,46 @@ mod tests {
             ["legal_employer_id"]
         );
         tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn department_and_custom_fields_are_checked() {
+        use hrms_core::custom_fields::{CustomEntity, FieldType, NewCustomFieldDef};
+        let (store, owner) = setup().await;
+        let e = employer(&store, &owner).await;
+        let mut input = new_worker(e.id, "Ana", "Lopez");
+        input.department_id = Some(new_id());
+        let Err(Error::Validation(errs)) = create_worker(&store, &owner, input.clone()).await
+        else {
+            panic!("unknown department must be rejected")
+        };
+        assert_eq!(errs[0].field, "department_id");
+
+        crate::custom_fields::create_custom_field(
+            &store,
+            &owner,
+            NewCustomFieldDef {
+                entity: CustomEntity::Worker,
+                key: "shirt_size".into(),
+                label: "Shirt size".into(),
+                field_type: FieldType::Select,
+                options: Some(vec!["S".into(), "M".into()]),
+                required: Some(true),
+                help_text: None,
+                position: None,
+            },
+        )
+        .await
+        .unwrap();
+        input.department_id = None;
+        let Err(Error::Validation(errs)) = create_worker(&store, &owner, input.clone()).await
+        else {
+            panic!("missing required custom field must be rejected")
+        };
+        assert_eq!(errs[0].field, "custom_fields.shirt_size");
+        input
+            .custom_fields
+            .insert("shirt_size".into(), serde_json::json!("M"));
+        create_worker(&store, &owner, input).await.unwrap();
     }
 }
