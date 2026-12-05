@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::Result;
+use crate::serde_util::double_option;
 use crate::validate::{Validator, is_us_state};
 
 /// A legal entity that employs people (has its own EIN).
@@ -43,6 +44,7 @@ pub struct NewLegalEmployer {
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct UpdateLegalEmployer {
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
     pub ein: Option<Option<String>>,
     pub address: Option<Address>,
     pub active: Option<bool>,
@@ -104,7 +106,7 @@ pub const US_TIME_ZONES: &[&str] = &[
     "America/Boise",
 ];
 
-fn validate_address(v: &mut Validator, prefix: &str, a: &Address) {
+pub fn validate_address(v: &mut Validator, prefix: &str, a: &Address) {
     v.required(&format!("{prefix}.line1"), &a.line1, 200);
     v.optional(&format!("{prefix}.line2"), a.line2.as_deref(), 200);
     v.required(&format!("{prefix}.city"), &a.city, 100);
@@ -245,5 +247,13 @@ mod tests {
             time_zone: "Europe/Paris".into(),
         };
         assert!(validate_new_work_location(&l).is_err());
+    }
+
+    #[test]
+    fn update_ein_null_clears_and_absent_keeps() {
+        let clear: UpdateLegalEmployer = serde_json::from_str(r#"{"ein": null}"#).unwrap();
+        assert_eq!(clear.ein, Some(None));
+        let keep: UpdateLegalEmployer = serde_json::from_str("{}").unwrap();
+        assert_eq!(keep.ein, None);
     }
 }

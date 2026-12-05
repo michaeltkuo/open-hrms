@@ -3,8 +3,9 @@
 //! Identity and contact fields are editable with `UpdateWorkerProfile`. Employment fields change only
 //! through `EmploymentChange` (used by create and by personnel actions). Sensitive data (TIN, DOB, bank)
 //! lives in `SensitiveData`, which the store encrypts; it is never part of `Worker`.
+use crate::serde_util::double_option;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::Result;
@@ -242,26 +243,61 @@ pub struct UpdateWorkerProfile {
 }
 
 /// Employment fields. Used by `create_worker` (via `NewWorker`) and by personnel actions (WP-104).
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct EmploymentChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_type: Option<WorkerType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<WorkerStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legal_employer_id: Option<Uuid>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     pub home_location_id: Option<Option<Uuid>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     pub department_id: Option<Option<Uuid>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     pub manager_id: Option<Option<Uuid>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     pub flsa_status: Option<Option<FlsaStatus>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     pub contractor_entity: Option<Option<ContractorEntity>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     pub business_name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     pub start_date: Option<Option<NaiveDate>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     pub end_date: Option<Option<NaiveDate>>,
 }
 
@@ -293,15 +329,6 @@ pub struct WorkerFilter {
     pub worker_type: Option<WorkerType>,
     pub location_id: Option<Uuid>,
     pub q: Option<String>,
-}
-
-/// Distinguishes an absent field (`None`) from an explicit `null` (`Some(None)`) in PATCH bodies.
-fn double_option<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(d).map(Some)
 }
 
 // ---------- validation ----------
@@ -908,5 +935,16 @@ mod tests {
         let r: std::result::Result<UpdateWorkerProfile, _> =
             serde_json::from_str(r#"{"worker_type": "contractor"}"#);
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn employment_change_round_trips_absent_null_and_value() {
+        let c: EmploymentChange =
+            serde_json::from_str(r#"{"manager_id": null, "status": "active"}"#).unwrap();
+        assert_eq!(c.manager_id, Some(None));
+        assert_eq!(c.department_id, None);
+        let back: EmploymentChange =
+            serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
     }
 }

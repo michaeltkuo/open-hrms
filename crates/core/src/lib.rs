@@ -9,6 +9,7 @@ pub mod auth;
 pub mod error;
 pub mod ids;
 pub mod money;
+pub mod serde_util;
 pub mod validate;
 
 // Domain modules (one per work package).

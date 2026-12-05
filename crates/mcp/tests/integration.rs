@@ -183,3 +183,117 @@ async fn failures_are_tool_errors_not_protocol_errors() {
         text_of(&replies[0])
     );
 }
+
+/// Calls one tool and returns the parsed API response, failing loudly on a tool error.
+async fn tool(client: &ApiClient, name: &str, arguments: Value) -> Value {
+    let replies = exchange(client, &[call(1, name, arguments)]).await;
+    let reply = &replies[0];
+    assert_eq!(
+        reply["result"]["isError"],
+        false,
+        "{name} failed: {}",
+        text_of(reply)
+    );
+    serde_json::from_str(text_of(reply)).unwrap()
+}
+
+/// WP-108: every tool's arguments match the real handlers (tools were written from specs).
+#[tokio::test]
+async fn every_tool_works_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+
+    let employer = tool(
+        &c,
+        "create_legal_employer",
+        json!({ "name": "Studio LLC", "ein": "12-3456789", "address": address() }),
+    )
+    .await;
+    let eid = employer["id"].as_str().unwrap();
+    tool(
+        &c,
+        "update_legal_employer",
+        json!({ "id": eid, "name": "Studio Inc" }),
+    )
+    .await;
+    assert_eq!(
+        tool(&c, "list_legal_employers", json!({})).await[0]["name"],
+        "Studio Inc"
+    );
+
+    let loc = tool(&c, "create_work_location", json!({ "legal_employer_id": eid, "name": "Orlando", "address": address(), "time_zone": "America/New_York" })).await;
+    assert_eq!(
+        tool(&c, "list_work_locations", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let role = tool(&c, "create_job_role", json!({ "name": "Second Shooter", "default_pay_basis": "per_event", "default_rate": 60000, "eligibility": "both" })).await;
+    tool(
+        &c,
+        "update_job_role",
+        json!({ "id": role["id"], "description": "Backup photographer" }),
+    )
+    .await;
+    assert_eq!(
+        tool(&c, "list_job_roles", json!({ "include_inactive": true }))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let dept = tool(&c, "create_department", json!({ "name": "Photography" })).await;
+    assert_eq!(
+        tool(&c, "list_departments", json!({})).await[0]["id"],
+        dept["id"]
+    );
+
+    let worker = tool(
+        &c,
+        "create_worker",
+        json!({
+            "legal_first_name": "Ana", "legal_last_name": "Lopez", "email": "ana@example.com",
+            "worker_type": "contractor", "contractor_entity": "individual", "status": "active",
+            "legal_employer_id": eid, "home_location_id": loc["id"], "department_id": dept["id"]
+        }),
+    )
+    .await;
+    let wid = worker["id"].as_str().unwrap();
+    tool(
+        &c,
+        "update_worker_profile",
+        json!({ "id": wid, "preferred_name": "Annie" }),
+    )
+    .await;
+    assert_eq!(
+        tool(&c, "get_worker", json!({ "id": wid })).await["preferred_name"],
+        "Annie"
+    );
+    let found = tool(
+        &c,
+        "list_workers",
+        json!({ "q": "ana", "worker_type": "contractor", "status": "active" }),
+    )
+    .await;
+    assert_eq!(found.as_array().unwrap().len(), 1);
+
+    assert!(
+        tool(&c, "list_custom_fields", json!({ "entity": "worker" }))
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let log = tool(
+        &c,
+        "get_audit_log",
+        json!({ "entity_id": wid, "limit": 10 }),
+    )
+    .await;
+    assert_eq!(log.as_array().unwrap().len(), 2);
+}
