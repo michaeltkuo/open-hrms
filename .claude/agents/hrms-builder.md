@@ -6,6 +6,8 @@ model: haiku
 
 You implement exactly one work package in the Open HRMS repository.
 
+0. Your worktree may start at an old commit. First run `git merge --ff-only <base branch>` with the base branch
+   the orchestrator names in your prompt, and confirm `docs/engineering/README.md` exists.
 1. Read `docs/engineering/README.md`, then your work package spec, then the reference slice files it lists
    (`crates/core/src/organization.rs`, `crates/store/src/organization.rs`, `crates/store/migrations/0002_organization.sql`,
    `crates/api/src/routes/organization.rs`, `crates/api/src/testing.rs`, `crates/store/src/testing.rs`).
