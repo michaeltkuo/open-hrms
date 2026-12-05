@@ -10,15 +10,6 @@ Each entry names the work package (WP) that delivered it; specs are in
 
 ## [Unreleased]
 
-### Added
-- Version tracking: this changelog, the release policy, `GET /api/v1/version`, the version in the web UI, and `scripts/check-version.sh`.
-- CI on every pull request (format, lint, tests, minimum Rust version, web build, version and changelog checks, dependency audit).
-- Automatic releases: when a new version reaches `main`, it is tagged and published on GitHub with downloads for Linux, macOS and Windows.
-- Pull request and issue templates; weekly Dependabot updates.
-
-### Changed
-- Minimum supported Rust version is 1.94.
-
 ## [0.1.0] - 2026-12-05
 
 First working foundation: company setup, people records, employment history, audit log, an MCP server for AI agents, and a web UI. Runs locally (`hrms serve`) on SQLite.
@@ -35,6 +26,13 @@ First working foundation: company setup, people records, employment history, aud
 - **MCP server (WP-106):** `hrms mcp` over stdio with 17 tools, acting with the permissions of its token; sensitive data is not exposed.
 - **Web UI (WP-000, WP-107):** sign-in, legal employers, work locations, job roles, departments, workers with detail page and reveal-on-demand sensitive panel, custom fields, audit log.
 - **Agent factory:** engineering guide, backlog, work-package specs, and `hrms-builder` / `hrms-reviewer` agent definitions.
+- Version tracking: this changelog, the release policy, `GET /api/v1/version`, the version in the web UI, and `scripts/check-version.sh`.
+- CI on every pull request (format, lint, tests, minimum Rust version, web build, version and changelog checks, dependency audit).
+- Automatic releases: when a new version reaches `main`, it is tagged and published on GitHub with downloads for Linux, macOS and Windows.
+- Pull request and issue templates; weekly Dependabot updates.
+
+### Changed
+- Minimum supported Rust version is 1.94.
 
 ### Fixed
 - PATCH requests can clear optional fields with `null` (WP-108).
