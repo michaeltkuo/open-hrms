@@ -1,0 +1,30 @@
+import { NavLink, Outlet } from "react-router-dom";
+import { signOut } from "../lib/api";
+
+/** Left navigation. Work packages append entries here. */
+const NAV: { to: string; label: string }[] = [
+  { to: "/employers", label: "Legal employers" },
+  { to: "/locations", label: "Work locations" },
+  { to: "/audit", label: "Audit log" },
+];
+
+export function Layout() {
+  return (
+    <div className="shell">
+      <nav className="sidebar">
+        <div className="brand">Open HRMS</div>
+        {NAV.map((n) => (
+          <NavLink key={n.to} to={n.to}>
+            {n.label}
+          </NavLink>
+        ))}
+        <button className="link" onClick={signOut}>
+          Sign out
+        </button>
+      </nav>
+      <main className="content">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
