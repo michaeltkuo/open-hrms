@@ -6,3 +6,4 @@ dist/
 .hrms-data/
 .env
 .claude/worktrees/
+*.tsbuildinfo
