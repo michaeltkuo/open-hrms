@@ -1,6 +1,28 @@
 # Open HRMS: Product Requirements Document
 
-**Status:** Draft v0.2 · **Last updated:** 2026-12-05 · **License:** MIT
+**Status:** Draft v0.3 · **Last updated:** 2026-12-05 · **License:** MIT
+
+Companion: [HR Coverage Review](HR-COVERAGE.md), a check of this PRD against the
+full employee lifecycle and US compliance obligations.
+
+### Changes from v0.2
+
+- **HR coverage review** added ([HR-COVERAGE.md](HR-COVERAGE.md)). Resulting new
+  modules: personnel actions (§6.13), policies and acknowledgements (§6.14), time off
+  and leave moved into v1 (§6.15), HR cases (§6.16), training and certifications
+  (§6.17), offboarding (§6.18). Also: contingent offers, rehire, self-ID,
+  I-9 reverification, E-Verify and new-hire reporting steps, minor scheduling limits,
+  retro pay, confidential file separation, audit export.
+- **v1 jurisdictions are federal, Florida and Georgia.** Other states come later
+  through the same rules tables.
+- **No payroll provider connection in v1.** Payroll export is a configurable column
+  layout (export profiles). Research on Patriot is in §6.8.
+- **E-signature** spelled out: typed name, consent, timestamp, IP, device, document
+  hash.
+- **Offer templates are the entry point.** Importing existing signed agreements moves
+  to later.
+- **Sector modules** (§7.3) describe how the generic core extends into industries,
+  for demos and future work.
 
 ### Changes from v0.1
 
@@ -61,6 +83,8 @@ and other tools can work with HR data under the same permissions as a human user
 - Full review cycles with calibration.
 - Countries other than the US (the data model must not block them).
 - Hosted multi-tenant cloud (v2).
+- Connecting to payroll providers (v1 exports files only).
+- State rules beyond Florida and Georgia in v1.
 
 ---
 
@@ -144,10 +168,16 @@ shift is posted as claimable; the lead is assigned by the owner.
 | Onboarding | ✅ | Integrations for I-9/E-Verify |
 | Time & attendance | ✅ | Kiosk, geofence |
 | Scheduling & shift board | ✅ | Auto-scheduling suggestions |
-| Pay preparation & export | ✅ (CSV) | Provider APIs (Gusto, ADP, Check) |
+| Pay preparation & export | ✅ (configurable CSV/XLSX export) | Provider APIs (Gusto, ADP, Check) |
 | Feedback & development | ✅ | Review cycles |
 | Documents & year-end | ✅ | e-delivery of tax forms |
-| Time off | — | v1.x |
+| Time off & leave | ✅ (PTO, holidays, leave cases) | FMLA eligibility, accrual edge cases |
+| Personnel actions | ✅ | Approval chains |
+| Policies & acknowledgements | ✅ | — |
+| HR cases (complaints, investigations) | ✅ | Anonymous reporting |
+| Training & certifications | P1 | LMS integration |
+| Offboarding | ✅ | WARN Act |
+| Jurisdictions | Federal, Florida, Georgia | All states |
 | API, MCP, webhooks | ✅ (local) | Hosted, OAuth |
 
 ---
@@ -179,7 +209,11 @@ Priority: **P0** = v1 blocker, **P1** = v1 if possible, **P2** = later.
 | PPL-5 | Manager / approver assignment | P0 |
 | PPL-6 | Sensitive data (SSN/TIN, bank, DOB) encrypted, permission-gated, access logged | P0 |
 | PPL-7 | Bulk import from CSV | P1 |
-| PPL-8 | Termination / offboarding with reason, last day, final-pay flag | P1 |
+| PPL-8 | Termination / offboarding (see §6.18) | P0 |
+| PPL-9 | Rehire: returning worker keeps history; rehire-eligibility flag checked | P1 |
+| PPL-10 | Voluntary self-identification (race/ethnicity, sex, veteran, disability), optional, hidden from managers, reporting only | P1 |
+| PPL-11 | Self-service changes (address, legal name, bank, W-4/G-4) with approval where required; each creates a personnel action | P0 |
+| PPL-12 | Date of birth stored (encrypted) to enforce minor-worker rules | P0 |
 
 ### 6.3 Roles
 
@@ -192,7 +226,8 @@ agreements, shifts and time entries.
 | ROL-2 | A role can be marked as allowed for employees, contractors, or both | P0 |
 | ROL-3 | Creating an offer can create a new role inline if it doesn't exist | P0 |
 | ROL-4 | Optional pay bands (min–max) per role with warnings when an agreement falls outside | P1 |
-| ROL-5 | Qualifications / certifications required for a role, with expiry | P2 |
+| ROL-5 | Required certifications per role (see §6.17); worker can't be scheduled without them | P1 |
+| ROL-6 | Compliance fields on roles: workers' comp class code, EEO-1 job category, FLSA exempt eligibility | P1 |
 
 ### 6.4 Offers and compensation agreements
 
@@ -213,12 +248,14 @@ Offer template ─▶ Draft offer ─▶ Sent ─▶ Accepted ─┬─▶ Worke
 | OFR-2 | Draft an offer: worker type, legal employer, roles, pay terms (below), start date, location, schedule expectations, custom clauses | P0 |
 | OFR-3 | **Structured pay terms**, one or more lines: basis (`hourly`, `per_event`, `per_shift`, `daily`, `salary`, `project_fee`), amount, role it applies to (or all), extras (travel, mileage, per diem, overtime eligibility) | P0 |
 | OFR-4 | Generate the letter as PDF from the template and terms; send by email with a link to review | P0 |
-| OFR-5 | Candidate accepts or declines in the app (typed-name acceptance with timestamp and IP for v1) | P0 |
+| OFR-5 | Candidate accepts or declines in the app with an **e-signature record**: consent to sign electronically, typed full name, timestamp, IP address, device/browser, and a hash of the exact document signed. The signed PDF gets a signature certificate page | P0 |
 | OFR-6 | On acceptance: create/update worker, create the agreement, add role qualifications, generate onboarding checklist | P0 |
 | OFR-7 | **Amendments**: a raise or new role creates a new effective-dated agreement version; history kept | P0 |
-| OFR-8 | **Import an existing agreement**: upload a signed PDF; an AI extraction step (optional, via configured model or MCP client) proposes the structured terms; a person confirms before saving | P1 |
+| OFR-8 | **Import an existing agreement**: upload a signed PDF; AI proposes the structured terms; a person confirms before saving | P2 |
 | OFR-9 | Warnings: employee on per-event pay without overtime handling; contractor agreement with employee-like control terms; pay below minimum wage for the work location | P1 |
 | OFR-10 | e-signature provider integration (DocuSign, Dropbox Sign, etc.) | P2 |
+| OFR-11 | **Contingent offers**: conditions (background check, drug test, references, license) that must be cleared before the start date; FCRA disclosure and consent as an onboarding step | P1 |
+| OFR-12 | Offer approval before sending (e.g. HR approves pay outside the band) | P1 |
 
 **Pay resolution** for any piece of work: shift pay override → agreement line for that
 role → agreement default line → role default.
@@ -234,6 +271,9 @@ role → agreement default line → role default.
 | ONB-5 | Tasks assigned to others (e.g. IT: create account; manager: first-day walkthrough) | P1 |
 | ONB-6 | **State rules table**: which forms and notices are required per state (e.g. state W-4 equivalents, wage notices); maintained as data and versioned | P1 |
 | ONB-7 | Worker is not schedulable until required steps are done (configurable) | P1 |
+| ONB-8 | **I-9**: Section 1 by first day, Section 2 within 3 business days (deadline tracked); reverification reminders before work authorization expires | P0 |
+| ONB-9 | **E-Verify** step tracked (case number, result) where required by state and size | P1 |
+| ONB-10 | **State new-hire report**: due date per state (Florida 20 days, Georgia 10 days) and an export file for submission | P0 |
 
 > I-9 requires the employer to physically or remotely examine documents within
 > 3 business days of hire. v1 records completion and stores copies; E-Verify
@@ -249,7 +289,7 @@ role → agreement default line → role default.
 | TIME-4 | Timesheets per pay period: draft → submitted → approved → locked | P0 |
 | TIME-5 | Manager approval, comments, bulk approve | P0 |
 | TIME-6 | Exceptions: missed punch, overlap, far from scheduled time, unscheduled work | P0 |
-| TIME-7 | **Overtime rules per jurisdiction**: federal weekly >40h, plus state daily/7th-day rules (e.g. California, Alaska, Nevada, Colorado) as versioned data | P0 (federal + 1 state), P1 (all) |
+| TIME-7 | **Overtime rules per jurisdiction** as versioned data: federal weekly >40h for v1 (Florida and Georgia follow federal); the same tables later hold state daily/7th-day rules (California, Alaska, Nevada, Colorado) | P0 |
 | TIME-8 | Overtime with several rates or non-hourly pay uses the **regular rate** (weighted average including per-event pay and non-discretionary bonuses) | P0 |
 | TIME-9 | Rounding rules | P1 |
 | TIME-10 | Meal/rest break rules per state with warnings | P1 |
@@ -273,6 +313,7 @@ role → agreement default line → role default.
 | SCH-12 | Shift templates (crew sets) | P1 |
 | SCH-13 | Labor cost preview from agreements | P1 |
 | SCH-14 | iCal feed per worker | P1 |
+| SCH-15 | **Minor-worker limits**: block or warn when a worker under 18 is scheduled outside federal/state hour and time-of-day limits | P1 |
 
 ### 6.8 Pay preparation and export
 
@@ -281,15 +322,20 @@ role → agreement default line → role default.
 | PRL-1 | Pay schedules per legal employer (weekly, biweekly, semi-monthly, monthly) | P0 |
 | PRL-2 | **Pay run**: approved time + completed gigs + extras → gross pay lines by worker, role, earning type (regular, OT, double time, per-event, flat, bonus, reimbursement) | P0 |
 | PRL-3 | Review with per-line calculation explanation; lock when final | P0 |
-| PRL-4 | **Export formats**: generic CSV; a layout matching Patriot Software's hours/earnings entry (first target); Gusto and ADP layouts later | P0 |
+| PRL-4 | **Export profiles**: admin defines the columns, order, names, earning codes and file type (CSV/XLSX); ships with a generic profile and a printable pay-entry worksheet; provider-specific profiles can be added as data | P0 |
 | PRL-5 | Contractor payments recorded (amount, date, method, linked events) | P0 |
 | PRL-6 | Import net pay and tax totals back from the provider for records and year-end | P1 |
 | PRL-7 | Provider API connectors (Gusto, ADP, Check) | P2 |
+| PRL-8 | Retro pay: a back-dated rate change creates adjustment lines in the next pay run | P1 |
 
-> **Patriot Software:** no public developer API is known. Confirm whether Patriot
-> supports a CSV import for hours or earnings; if not, the export is a per-employee
-> summary laid out in the same order as Patriot's pay entry screen, for fast manual
-> entry.
+> **Patriot Software research (Dec 2026):** Patriot's help center documents spreadsheet
+> imports for its *accounting* product (chart of accounts, vendors and contractors,
+> bank transactions), but no CSV import of payroll hours or earnings was found, and one
+> article says time-off balances must be entered by hand. Patriot sells its own Time &
+> Attendance add-on that feeds payroll internally. For v1 this means the printable
+> pay-entry worksheet (one block per worker, in pay-entry order) is the practical
+> path; a vendor-import profile for contractors in Patriot Accounting may be useful.
+> Confirm with Patriot support before building anything specific.
 
 ### 6.9 Feedback and development
 
@@ -315,6 +361,7 @@ role → agreement default line → role default.
 | DOC-5 | Attach the filed W-2/1099 PDF (from the provider or filing service) and make it visible to the worker | P0 |
 | DOC-6 | Worker self-service: pay statements, tax forms, signed agreements | P0 |
 | DOC-7 | Retention rules per document type with purge reminders | P1 |
+| DOC-8 | **Confidential file separation**: medical, I-9 and self-ID records stored apart from the general personnel file, with their own permissions | P0 |
 
 ### 6.11 Reports
 
@@ -327,17 +374,83 @@ role → agreement default line → role default.
 | RPT-5 | Onboarding status; missing / expiring documents | P0 |
 | RPT-6 | Headcount and turnover | P1 |
 | RPT-7 | All reports exportable to CSV and available via API/MCP | P0 |
+| RPT-8 | **Audit export**: for a worker and date range, all time entries, edits, approvals, pay lines and agreements in one package (e.g. for a wage-hour audit) | P1 |
+| RPT-9 | Compliance dashboard: overdue I-9s, new-hire reports, expiring authorizations and certifications, unsigned policies | P1 |
 
 ### 6.12 Platform
 
 | ID | Requirement | Pri |
 |---|---|---|
-| PLT-1 | RBAC: Owner, HR Admin, Payroll Admin, Manager, Employee, Contractor, Accountant (read-only) | P0 |
+| PLT-1 | RBAC: Owner, HR Admin, Payroll Admin, Manager, Employee, Contractor, Accountant (read-only), Investigator (HR cases only) | P0 |
 | PLT-2 | Scoped permissions by legal employer, location, department | P1 (designed for in v1 schema) |
 | PLT-3 | Audit log of every change with actor (user, agent, system), before/after | P0 |
 | PLT-4 | Notifications: in-app and email | P0 |
 | PLT-5 | SSO (SAML/OIDC) and SCIM provisioning | P2 |
 | PLT-6 | 2FA for admin roles | P1 |
+
+### 6.13 Personnel actions
+
+Every change to someone's employment is a dated, approved **personnel action**. This
+is the employment history HR and auditors rely on.
+
+| ID | Requirement | Pri |
+|---|---|---|
+| PA-1 | Action types: hire, rehire, pay change, role added/removed, promotion, transfer (location/department/legal employer), manager change, type change (contractor ↔ employee), leave start/return, termination | P0 |
+| PA-2 | Each action has effective date, reason code, notes, requested by, approved by | P0 |
+| PA-3 | Future-dated actions take effect automatically on their date | P1 |
+| PA-4 | Approval routing (e.g. manager → HR) configurable per action type | P1 |
+| PA-5 | Employment history timeline on each worker | P0 |
+
+### 6.14 Policies and acknowledgements
+
+| ID | Requirement | Pri |
+|---|---|---|
+| POL-1 | Policy library (handbook, code of conduct, PTO policy, safety…) with versions | P0 |
+| POL-2 | Assign policies by worker type, location, role; require acknowledgement (e-signature record as in OFR-5) | P0 |
+| POL-3 | New version → re-acknowledgement requested; status report | P1 |
+| POL-4 | Required labor-law notices published electronically to remote/mobile workers | P1 |
+
+### 6.15 Time off and leave
+
+| ID | Requirement | Pri |
+|---|---|---|
+| PTO-1 | Time-off types (vacation, sick, personal, unpaid, bereavement, jury duty, military, voting) configurable per org | P1 |
+| PTO-2 | Policies: accrual (per hour worked, per pay period, annual grant), caps, carryover, waiting period, by worker type and location | P1 |
+| PTO-3 | Requests, approval, balance view, calendar; approved time off blocks scheduling | P1 |
+| PTO-4 | Holiday calendar per legal employer; holiday pay rules feed pay runs | P1 |
+| PTO-5 | **Leave cases** for longer absences: dates, type, documents requested/received, intermittent days, return-to-work; medical documents in the confidential file | P1 |
+| PTO-6 | FMLA eligibility and entitlement tracking | P2 |
+
+### 6.16 HR cases
+
+Separate from feedback because access, confidentiality and retention are stricter.
+
+| ID | Requirement | Pri |
+|---|---|---|
+| CASE-1 | Case types: complaint, harassment/discrimination report, investigation, accommodation request, workplace injury, other | P1 |
+| CASE-2 | Intake (by HR, manager, or the worker), parties involved, timeline, notes, evidence files, outcome | P1 |
+| CASE-3 | Access limited to assigned investigators and HR; the subject of a complaint never sees it; every view is logged | P1 |
+| CASE-4 | Retaliation watch: flags negative personnel actions against a reporting party within a set period | P2 |
+| CASE-5 | Injury cases produce OSHA 300/301 data | P2 |
+
+### 6.17 Training and certifications
+
+| ID | Requirement | Pri |
+|---|---|---|
+| TRN-1 | Training items and certifications (e.g. CPR, drone license, food handler) with issue and expiry dates and uploaded proof | P1 |
+| TRN-2 | Required per role (ROL-5); expiry reminders; scheduling blocks if missing | P1 |
+| TRN-3 | Assign training with due dates; completion tracking | P1 |
+
+### 6.18 Offboarding
+
+| ID | Requirement | Pri |
+|---|---|---|
+| OFF-1 | Termination action: voluntary/involuntary, reason, notice date, last day worked, rehire eligibility | P0 |
+| OFF-2 | Offboarding checklist from worker type and state: equipment return, access removal, final timesheet, exit interview, required notices (e.g. Georgia separation notice) | P0 |
+| OFF-3 | Final pay flagged into the right pay run with the state due date from the rules table | P0 |
+| OFF-4 | Future shifts released to the board; open requests cancelled | P0 |
+| OFF-5 | Contractor engagement end: agreement end date, final payment, return of materials | P0 |
+| OFF-6 | Former workers keep self-service access to pay statements and tax forms | P1 |
 
 ---
 
@@ -376,6 +489,25 @@ Signed events for every state change (`offer.accepted`, `shift.claimed`,
 `timesheet.approved`, `payrun.locked`, …). In v1 local mode they post to URLs the
 admin configures (useful for n8n, Zapier, Slack).
 
+### 7.3 Sector modules (future)
+
+The core stays generic. A **sector module** is a published bundle of configuration
+(roles, terminology, custom fields, templates, rule tables) plus, only where needed,
+extra screens that use the public API. Modules let one install be shown as "the HR
+system for *your* industry" without changing the core.
+
+| Sector | What the module adds |
+|---|---|
+| **Events & creative services** (weddings, catering, AV, production) | Event crews, per-event pay, travel and per diem, post-production work with due dates, client CRM triggers |
+| **Hospitality & retail** | Tip handling and tip credits, predictive-scheduling rules, high-volume shift board, kiosk clock-in |
+| **Healthcare** | License and credential tracking with primary-source verification, shift differentials, on-call pay |
+| **Construction & field services** | Certified payroll and prevailing wage (Davis-Bacon), job-site time, union scales, safety training |
+| **Professional services & corporate** | Salaried staff, review cycles, positions and org chart, multi-entity, SSO/SCIM, EEO-1 and ACA reporting |
+| **Staffing & gig platforms** | Large contractor pools, client sites, bill rate vs pay rate, classification controls |
+
+In v1 these are roadmap items for demos; the core requirements above are what get
+built.
+
 ---
 
 ## 8. Data model (core entities)
@@ -413,6 +545,15 @@ WorkLog (contractor gig completion: worker_id, shift_id/event_id, amount, hours?
 PayRun (legal_employer_id, period, status)
   └─ PayLine (worker_id, role_id, earning_type, hours, rate, amount, explanation)
 ContractorPayment (worker_id, amount, paid_at, method, links)
+
+PersonnelAction (worker_id, type, effective_date, reason, requested_by, approved_by, payload)
+Policy (version) ─ PolicyAcknowledgement (worker_id, signature_record)
+TimeOffType, TimeOffPolicy, TimeOffBalance, TimeOffRequest, LeaveCase
+HrCase (type, parties, access_list, notes, evidence, outcome)
+Certification (worker_id, kind, issued_at, expires_at, document_id)
+SignatureRecord (signer, typed_name, consent_at, signed_at, ip, user_agent, document_hash)
+RuleSet (jurisdiction: federal|FL|GA|…, topic, effective_from, source_url, data)
+ExportProfile (columns, mappings, format)
 
 AuditLog, Notification, WebhookSubscription, ApiToken
 ```
@@ -492,7 +633,7 @@ crates/
 apps/
   desktop/     Tauri shell
   web/         React UI
-rules/         jurisdiction rule tables (overtime, breaks, forms), versioned data
+rules/         jurisdiction rule tables (federal, FL, GA in v1), versioned data with sources
 templates/     starter configuration files and offer templates
 docs/
 ```
@@ -503,13 +644,13 @@ docs/
 
 | Milestone | Scope | Exit criteria |
 |---|---|---|
-| **v0.1 Foundation** | Repo, Tauri + Axum + SQLite skeleton, legal employer, locations, roles, workers, audit log, RBAC, MCP skeleton | Admin sets up a company and workers; an agent lists workers over MCP |
-| **v0.2 Offers & onboarding** | Offer templates, structured pay terms, PDF generation, acceptance, agreement versions, onboarding checklists, document store | An offer sent to a contractor and an employee each turn into a fully configured worker |
-| **v0.3 Scheduling & time** | Events, shifts, assign / claim / request, drop, swap, clock in/out, timesheets, contractor work logs, federal + one state overtime | A full week scheduled, worked and approved |
-| **v0.4 Pay & year-end** | Pay runs with explanations, generic + Patriot export, contractor payments, year-end center, 1099-NEC export | A real pay period entered into Patriot from the export; 1099 data produced for the year |
-| **v0.5 Feedback & reports** | Feedback, conversations, goals, core reports, webhooks | Studio runs a month on it end to end |
-| **v1.0 POC complete** | Local server mode for phones, backups, docs | Studio uses it in production locally |
-| **v2 Cloud** | Postgres, multi-tenant, OAuth, hosting on AWS (or similar), all-state rules, several legal employers, scoped permissions, SSO, provider APIs | First organization over 1,000 workers |
+| **v0.1 Foundation** | Repo, Tauri + Axum + SQLite skeleton, legal employer, locations, roles, workers, personnel actions, audit log, RBAC, MCP skeleton | Admin sets up a company and workers; an agent lists workers over MCP |
+| **v0.2 Offers & onboarding** | Offer templates, structured pay terms, PDF, e-signature record, agreement versions, onboarding checklists (W-4/G-4/W-9/I-9, new-hire report), policies & acknowledgements, document store with confidential files | An offer sent to a contractor and an employee each turn into a fully configured, onboarded worker |
+| **v0.3 Scheduling & time** | Events, shifts, assign / claim / request, drop, swap, clock in/out, timesheets, contractor work logs, federal overtime, FL/GA minimum wage, minor limits | A full week scheduled, worked and approved |
+| **v0.4 Pay & year-end** | Pay runs with explanations, export profiles + pay-entry worksheet, contractor payments, retro pay, year-end center, 1099-NEC export | A real pay period entered into the payroll provider from the export |
+| **v0.5 People management** | Feedback, goals, time off & leave, HR cases, training & certifications, offboarding, core reports, compliance dashboard, webhooks | Studio runs a month on it end to end |
+| **v1.0 POC complete** | Local server mode for phones, backups, demo data set for a sector-module walkthrough, docs | Studio uses it locally; corporate demo given |
+| **v2 Cloud** | Postgres, multi-tenant, OAuth, hosting on AWS (or similar), more states, several legal employers, scoped permissions, SSO/SCIM, provider APIs, first sector module | First organization over 1,000 workers |
 
 ---
 
@@ -539,18 +680,12 @@ docs/
 
 ## 14. Open questions
 
-1. **Patriot import:** does your Patriot plan have a CSV/hours import, or is pay
-   entered by hand? A screenshot of the pay entry screen would let the export match it.
-2. **Offer signing:** is typed-name acceptance enough for v1, or do you need a real
-   e-signature provider from the start?
-3. **Existing agreements:** do you want to import your current contractor agreements
-   and offer letters as the first templates?
-4. **POC users:** for the offline proof of concept, is it enough that you (the admin)
-   use it, or do your team members need to use it from their phones right away?
-5. **States:** which state(s) are your 2 employees in? That sets the first state rule
-   set after federal.
-6. **Rust vs TypeScript:** are you comfortable with the Rust core + TypeScript UI
-   recommendation?
+1. **HR review:** can we get an HR professional to review [HR-COVERAGE.md](HR-COVERAGE.md)
+   before v1.0? (Even one hour with a SHRM-certified practitioner would help.)
+2. **Corporate demo:** what does the VP's organization care about most (scheduling at
+   scale, compliance, contractors, AI agents)? That sets what the v1.0 demo data shows.
+3. **Patriot:** confirm with Patriot support whether payroll hours can be imported;
+   until then, the pay-entry worksheet is the target.
 
 ---
 
