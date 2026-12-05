@@ -31,7 +31,7 @@ PRD ──▶ work-package specs ──▶ builder agents (parallel, one git wor
 1. Pick WPs whose dependencies are ✅ and whose files don't overlap.
 2. Launch one builder per WP with the prompt in `.claude/agents/hrms-builder.md` and the WP path.
 3. For each result: check `git diff --stat` touches only owned files, run the gate, merge into the working branch.
-4. Mark ✅ in BACKLOG.md. Integration issues become a new WP for the next wave.
+4. Add the user-facing change under `## [Unreleased]` in `CHANGELOG.md` (orchestrator only; see RELEASING.md). Mark ✅ in BACKLOG.md. Integration issues become a new WP for the next wave.
 
 ## Writing a new WP spec
 Copy an existing one. Required sections: Files you own · Domain (types + rules) · Storage · Service fns with

@@ -11,10 +11,12 @@ pub mod departments; // WP-102
 pub mod organization; // WP-000 reference slice
 pub mod personnel_actions; // WP-104
 pub mod roles; // WP-101
+pub mod system;
 pub mod workers; // WP-103 // WP-105
 
 pub fn all() -> Router<AppState> {
     Router::new()
+        .merge(system::routes())
         .merge(auth::routes())
         .merge(audit::routes())
         .merge(organization::routes())

@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { signOut } from "../lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { get, signOut } from "../lib/api";
 
 /** Left navigation. Work packages append entries here. */
 const NAV: { to: string; label: string }[] = [
@@ -13,6 +14,7 @@ const NAV: { to: string; label: string }[] = [
 ];
 
 export function Layout() {
+  const version = useQuery({ queryKey: ["version"], queryFn: () => get<{ version: string }>("/version") });
   return (
     <div className="shell">
       <nav className="sidebar">
@@ -25,6 +27,7 @@ export function Layout() {
         <button className="link" onClick={signOut}>
           Sign out
         </button>
+        <small className="muted version">v{version.data?.version ?? "…"}</small>
       </nav>
       <main className="content">
         <Outlet />
