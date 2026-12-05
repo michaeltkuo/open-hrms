@@ -1,0 +1,121 @@
+# Runs when main changes. If the version in Cargo.toml has no tag yet, it tags the commit,
+# builds the app for Linux, macOS and Windows, and publishes a GitHub release whose notes
+# are that version's section of CHANGELOG.md. Bumping the version in a PR is what ships it.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: Is this a new version?
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        run: |
+          scripts/check-version.sh
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already tagged; nothing to release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, archive: tar.gz }
+          - { os: macos-14, target: aarch64-apple-darwin, archive: tar.gz }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, archive: zip }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build web UI
+        working-directory: apps/web
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Build binary
+        run: cargo build --release --locked -p hrms-server --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          name="open-hrms-v${{ needs.check.outputs.version }}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          bin=hrms; [ "${{ runner.os }}" = "Windows" ] && bin=hrms.exe
+          cp "target/${{ matrix.target }}/release/$bin" "dist/$name/"
+          cp -r apps/web/dist "dist/$name/web"
+          cp README.md CHANGELOG.md LICENSE "dist/$name/"
+          cd dist
+          if [ "${{ matrix.archive }}" = "zip" ]; then 7z a "$name.zip" "$name" >/dev/null; else tar czf "$name.tar.gz" "$name"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/open-hrms-*.${{ matrix.archive }}
+
+  publish:
+    name: Tag and publish v${{ needs.check.outputs.version }}
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          awk -v v="$v" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          printf '\n---\nRun it: unpack, then `./hrms init ...` and `./hrms serve --web-dir web`. See README.md.\n' >> notes.md
+          cat notes.md
+      - name: Checksums
+        run: cd artifacts && sha256sum * > SHA256SUMS.txt
+      - name: Create tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v${{ needs.check.outputs.version }}"
+          prerelease=""; case "$v" in v0.*|*-*) prerelease="--prerelease";; esac
+          gh release create "$v" artifacts/* \
+            --target "$GITHUB_SHA" --title "Open HRMS $v" --notes-file notes.md $prerelease

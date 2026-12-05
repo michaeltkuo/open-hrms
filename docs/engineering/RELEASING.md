@@ -48,18 +48,49 @@ project is past 1.0.
   would all conflict on that one file.
 - Write entries for people who use the product, not for developers: what changed for them.
 
+## The pipeline (GitHub Actions)
+
+```
+feature branch ──PR──▶ CI (.github/workflows/ci.yml) ──merge──▶ main ──▶ Release (.github/workflows/release.yml)
+                       format · lint · tests ·                          new version? ─ no ─▶ stop
+                       min Rust version · web build ·                        │ yes
+                       version check · changelog ·                           ▼
+                       dependency audit                     test + build Linux/macOS/Windows
+                                                                             ▼
+                                                          tag vX.Y.Z · GitHub release with
+                                                          CHANGELOG section as notes + checksums
+```
+
+- **CI** runs on every pull request and every push to `main`. A PR must add a changelog
+  line unless it carries the `skip-changelog` label (Dependabot PRs get it automatically).
+- **Release** runs on every push to `main`, but only does something when the version in
+  `Cargo.toml` has no tag yet. **Changing the version number in a PR is what ships a release.**
+  Merges that don't change the version just accumulate under `## [Unreleased]`.
+- Versions `0.x` and pre-releases (`1.0.0-beta.1`) are published as GitHub pre-releases.
+- Release assets: `open-hrms-vX.Y.Z-<platform>.tar.gz|zip` containing the `hrms` binary,
+  the built web UI (`web/`), README, CHANGELOG and LICENSE, plus `SHA256SUMS.txt`.
+
 ## Cutting a release
 
-1. Pick the version (rules above). Run the gate.
-2. Set it in `Cargo.toml` (`[workspace.package] version`) and `apps/web/package.json`.
-3. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add a new empty
-   `## [Unreleased]` above it, and update the comparison links at the bottom.
-4. Run `scripts/check-version.sh`, commit as `Release vX.Y.Z`.
-5. After the commit is on `main`, tag it and push the tag:
-   `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`
-6. Optionally create a GitHub release from the tag with the changelog section as notes.
+1. Open a PR (often called a release PR) that:
+   - sets the new version in `Cargo.toml` (`[workspace.package] version`) and `apps/web/package.json`;
+   - renames `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`, adds a fresh empty
+     `## [Unreleased]` above it, and updates the comparison links at the bottom.
+2. CI checks that everything agrees (`scripts/check-version.sh`).
+3. Merge it. The Release workflow tags `vX.Y.Z` on `main` and publishes the release.
 
-Tags are only made on `main`, so every tag points at reviewed, merged code.
+Never create release tags by hand; the workflow is the only thing that tags, so every tag
+points at merged, tested code. To retry a failed release, fix the cause and re-run the
+workflow from the Actions tab (it is also manually triggerable).
+
+## Recommended repository settings (one-time, in GitHub)
+
+- **Branch protection on `main`** (Settings → Branches): require a pull request, and require
+  the CI checks `Rust (format, lint, test)`, `Rust minimum version (1.94)`, `Web UI (typecheck, build)`
+  and `Version and changelog` to pass.
+- **Labels:** create `skip-changelog` and `dependencies`.
+- **Actions permissions** (Settings → Actions → General): allow GitHub Actions to create releases
+  (`Read and write permissions` for the workflow token).
 
 ## Other version numbers
 

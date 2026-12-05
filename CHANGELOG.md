@@ -12,6 +12,12 @@ Each entry names the work package (WP) that delivered it; specs are in
 
 ### Added
 - Version tracking: this changelog, the release policy, `GET /api/v1/version`, the version in the web UI, and `scripts/check-version.sh`.
+- CI on every pull request (format, lint, tests, minimum Rust version, web build, version and changelog checks, dependency audit).
+- Automatic releases: when a new version reaches `main`, it is tagged and published on GitHub with downloads for Linux, macOS and Windows.
+- Pull request and issue templates; weekly Dependabot updates.
+
+### Changed
+- Minimum supported Rust version is 1.94.
 
 ## [0.1.0] - 2026-12-05
 
