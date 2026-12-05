@@ -1,0 +1,565 @@
+//! Custom field definitions (PRD §6.1 ORG-5). Admins add extra fields to records.
+//!
+//! This module holds the definitions, their input rules and a pure validator for
+//! record values. Persistence and services live in `hrms_store::custom_fields`.
+use std::collections::HashSet;
+
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+use crate::Result;
+use crate::validate::Validator;
+
+/// Maximum length of a field label, in characters.
+pub const MAX_LABEL: usize = 100;
+/// Maximum length of help text, in characters.
+pub const MAX_HELP_TEXT: usize = 300;
+/// Maximum number of options on a select field.
+pub const MAX_OPTIONS: usize = 100;
+/// Maximum length of one select option, in characters.
+pub const MAX_OPTION_LEN: usize = 100;
+/// Maximum length of a text value, in characters.
+pub const MAX_TEXT_VALUE: usize = 2000;
+
+/// The kinds of record that can carry custom fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomEntity {
+    Worker,
+    Event,
+    Shift,
+    Agreement,
+}
+
+impl CustomEntity {
+    /// The stored and API spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CustomEntity::Worker => "worker",
+            CustomEntity::Event => "event",
+            CustomEntity::Shift => "shift",
+            CustomEntity::Agreement => "agreement",
+        }
+    }
+
+    /// Parses the stored and API spelling.
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "worker" => CustomEntity::Worker,
+            "event" => CustomEntity::Event,
+            "shift" => CustomEntity::Shift,
+            "agreement" => CustomEntity::Agreement,
+            _ => return None,
+        })
+    }
+}
+
+/// The value type of a custom field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldType {
+    Text,
+    Number,
+    Date,
+    Select,
+    Link,
+    Boolean,
+}
+
+impl FieldType {
+    /// The stored and API spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FieldType::Text => "text",
+            FieldType::Number => "number",
+            FieldType::Date => "date",
+            FieldType::Select => "select",
+            FieldType::Link => "link",
+            FieldType::Boolean => "boolean",
+        }
+    }
+
+    /// Parses the stored and API spelling.
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "text" => FieldType::Text,
+            "number" => FieldType::Number,
+            "date" => FieldType::Date,
+            "select" => FieldType::Select,
+            "link" => FieldType::Link,
+            "boolean" => FieldType::Boolean,
+            _ => return None,
+        })
+    }
+}
+
+/// A custom field definition as stored and returned by the API.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomFieldDef {
+    pub id: Uuid,
+    pub organization_id: Uuid,
+    pub entity: CustomEntity,
+    /// Machine name, `^[a-z][a-z0-9_]{0,39}$`. Unique per (organization, entity). Immutable.
+    pub key: String,
+    pub label: String,
+    /// Immutable after create.
+    pub field_type: FieldType,
+    /// Select only: the allowed values. Empty for every other type.
+    pub options: Vec<String>,
+    pub required: bool,
+    pub help_text: Option<String>,
+    /// Display order within the entity. Defaults to max + 1 at create.
+    pub position: i64,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Input for creating a custom field definition.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewCustomFieldDef {
+    pub entity: CustomEntity,
+    pub key: String,
+    pub label: String,
+    pub field_type: FieldType,
+    /// Required for `select`, must be absent or empty for every other type.
+    pub options: Option<Vec<String>>,
+    /// Defaults to `false`.
+    pub required: Option<bool>,
+    pub help_text: Option<String>,
+    /// Defaults to max + 1 within the entity.
+    pub position: Option<i64>,
+}
+
+/// Input for changing a custom field definition. `key` and `field_type` are not
+/// accepted here; the API rejects them.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct UpdateCustomFieldDef {
+    pub label: Option<String>,
+    /// Select only. May add options but not remove any (stored values may use them).
+    pub options: Option<Vec<String>>,
+    pub required: Option<bool>,
+    /// `Some(None)` clears the help text.
+    pub help_text: Option<Option<String>>,
+    pub position: Option<i64>,
+    pub active: Option<bool>,
+}
+
+/// `^[a-z][a-z0-9_]{0,39}$`
+pub fn is_valid_key(s: &str) -> bool {
+    let b = s.as_bytes();
+    (1..=40).contains(&b.len())
+        && b[0].is_ascii_lowercase()
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
+}
+
+/// Options must be 1 to 100 unique, non-empty values of at most 100 characters.
+fn check_options(v: &mut Validator, options: &[String]) {
+    if options.is_empty() || options.len() > MAX_OPTIONS {
+        v.error("options", "must have between 1 and 100 options");
+        return;
+    }
+    let mut seen = HashSet::new();
+    for o in options {
+        let t = o.trim();
+        if t.is_empty() {
+            v.error("options", "options cannot be empty");
+        } else if t.chars().count() > MAX_OPTION_LEN {
+            v.error("options", "each option must be at most 100 characters");
+        } else if !seen.insert(t) {
+            v.error("options", "options must be unique");
+        }
+    }
+}
+
+/// Validates the create input. Every field error is reported at once.
+pub fn validate_new_custom_field(input: &NewCustomFieldDef) -> Result<()> {
+    let mut v = Validator::new();
+    v.check(
+        is_valid_key(&input.key),
+        "key",
+        "must be 1-40 characters: a-z, 0-9 or _, starting with a letter",
+    );
+    v.required("label", &input.label, MAX_LABEL);
+    match (input.field_type, &input.options) {
+        (FieldType::Select, None) => v.error("options", "is required for select fields"),
+        (FieldType::Select, Some(o)) => check_options(&mut v, o),
+        (_, Some(o)) if !o.is_empty() => v.error("options", "only select fields can have options"),
+        _ => {}
+    }
+    if let Some(h) = &input.help_text {
+        v.optional("help_text", Some(h.trim()), MAX_HELP_TEXT);
+    }
+    v.finish()
+}
+
+/// Validates the update input against the field's (immutable) type.
+pub fn validate_update_custom_field(
+    input: &UpdateCustomFieldDef,
+    field_type: FieldType,
+) -> Result<()> {
+    let mut v = Validator::new();
+    if let Some(label) = &input.label {
+        v.required("label", label, MAX_LABEL);
+    }
+    if let Some(options) = &input.options {
+        if field_type == FieldType::Select {
+            check_options(&mut v, options);
+        } else if !options.is_empty() {
+            v.error("options", "only select fields can have options");
+        }
+    }
+    if let Some(Some(h)) = &input.help_text {
+        v.optional("help_text", Some(h.trim()), MAX_HELP_TEXT);
+    }
+    v.finish()
+}
+
+/// Checks one present, non-null value against its definition.
+fn check_value(v: &mut Validator, field: &str, def: &CustomFieldDef, value: &Value) {
+    match def.field_type {
+        FieldType::Text => match value.as_str() {
+            Some(s) if s.chars().count() <= MAX_TEXT_VALUE => {}
+            Some(_) => v.error(
+                field,
+                &format!("must be at most {MAX_TEXT_VALUE} characters"),
+            ),
+            None => v.error(field, "must be text"),
+        },
+        FieldType::Number => v.check(value.is_number(), field, "must be a number"),
+        FieldType::Date => {
+            let ok = value
+                .as_str()
+                .is_some_and(|s| s.len() == 10 && NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok());
+            v.check(ok, field, "must be a date like 2026-01-31");
+        }
+        FieldType::Select => {
+            let ok = value
+                .as_str()
+                .is_some_and(|s| def.options.iter().any(|o| o == s));
+            v.check(ok, field, "must be one of the listed options");
+        }
+        FieldType::Link => {
+            let ok = value
+                .as_str()
+                .is_some_and(|s| s.starts_with("http://") || s.starts_with("https://"));
+            v.check(ok, field, "must be an http or https URL");
+        }
+        FieldType::Boolean => v.check(value.is_boolean(), field, "must be true or false"),
+    }
+}
+
+/// Validates a record's custom values against the definitions for its entity.
+///
+/// Only active definitions count: a value whose key has no active definition is an
+/// "unknown field" error, and an inactive required definition is not enforced.
+/// Null is treated as absent. Field names in errors are `custom_fields.<key>`.
+pub fn validate_values(defs: &[CustomFieldDef], values: &Map<String, Value>) -> Result<()> {
+    let mut v = Validator::new();
+    let active: Vec<&CustomFieldDef> = defs.iter().filter(|d| d.active).collect();
+    for key in values.keys() {
+        if !active.iter().any(|d| &d.key == key) {
+            v.error(&format!("custom_fields.{key}"), "unknown field");
+        }
+    }
+    for def in active {
+        let field = format!("custom_fields.{}", def.key);
+        match values.get(&def.key).filter(|x| !x.is_null()) {
+            None if def.required => v.error(&field, "is required"),
+            None => {}
+            Some(value) => check_value(&mut v, &field, def, value),
+        }
+    }
+    v.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Error;
+    use chrono::Utc;
+    use serde_json::json;
+
+    fn def(
+        key: &str,
+        field_type: FieldType,
+        required: bool,
+        active: bool,
+        options: &[&str],
+    ) -> CustomFieldDef {
+        CustomFieldDef {
+            id: Uuid::nil(),
+            organization_id: Uuid::nil(),
+            entity: CustomEntity::Worker,
+            key: key.into(),
+            label: key.into(),
+            field_type,
+            options: options.iter().map(|s| s.to_string()).collect(),
+            required,
+            help_text: None,
+            position: 1,
+            active,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    fn values(v: Value) -> Map<String, Value> {
+        let Value::Object(m) = v else {
+            panic!("not an object")
+        };
+        m
+    }
+
+    fn new_field(
+        key: &str,
+        field_type: FieldType,
+        options: Option<Vec<&str>>,
+    ) -> NewCustomFieldDef {
+        NewCustomFieldDef {
+            entity: CustomEntity::Worker,
+            key: key.into(),
+            label: "Label".into(),
+            field_type,
+            options: options.map(|o| o.iter().map(|s| s.to_string()).collect()),
+            required: None,
+            help_text: None,
+            position: None,
+        }
+    }
+
+    fn fields_of(r: Result<()>) -> Vec<String> {
+        match r {
+            Err(Error::Validation(errs)) => errs.into_iter().map(|e| e.field).collect(),
+            other => panic!("expected validation error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn key_rules() {
+        let forty = "a".repeat(40);
+        let forty_one = "a".repeat(41);
+        let cases = [
+            ("a", true),
+            ("shirt_size_2", true),
+            (forty.as_str(), true),
+            (forty_one.as_str(), false),
+            ("", false),
+            ("1abc", false),
+            ("Abc", false),
+            ("ab-c", false),
+            ("ab c", false),
+        ];
+        for (key, ok) in cases {
+            assert_eq!(is_valid_key(key), ok, "key {key:?}");
+        }
+    }
+
+    #[test]
+    fn new_field_select_needs_options() {
+        assert!(
+            validate_new_custom_field(&new_field("color", FieldType::Select, Some(vec!["red"])))
+                .is_ok()
+        );
+        assert_eq!(
+            fields_of(validate_new_custom_field(&new_field(
+                "color",
+                FieldType::Select,
+                None
+            ))),
+            ["options"]
+        );
+        assert_eq!(
+            fields_of(validate_new_custom_field(&new_field(
+                "color",
+                FieldType::Select,
+                Some(vec![])
+            ))),
+            ["options"]
+        );
+        assert_eq!(
+            fields_of(validate_new_custom_field(&new_field(
+                "color",
+                FieldType::Select,
+                Some(vec!["red", " red "])
+            ))),
+            ["options"]
+        );
+        assert_eq!(
+            fields_of(validate_new_custom_field(&new_field(
+                "color",
+                FieldType::Select,
+                Some(vec!["  "])
+            ))),
+            ["options"]
+        );
+        let too_many: Vec<String> = (0..=MAX_OPTIONS).map(|i| format!("o{i}")).collect();
+        let mut f = new_field("color", FieldType::Select, None);
+        f.options = Some(too_many);
+        assert_eq!(fields_of(validate_new_custom_field(&f)), ["options"]);
+    }
+
+    #[test]
+    fn new_field_other_types_reject_options() {
+        assert!(validate_new_custom_field(&new_field("n", FieldType::Text, None)).is_ok());
+        assert!(validate_new_custom_field(&new_field("n", FieldType::Text, Some(vec![]))).is_ok());
+        assert_eq!(
+            fields_of(validate_new_custom_field(&new_field(
+                "n",
+                FieldType::Number,
+                Some(vec!["x"])
+            ))),
+            ["options"]
+        );
+    }
+
+    #[test]
+    fn new_field_lists_every_bad_field() {
+        let mut f = new_field("Bad Key", FieldType::Text, None);
+        f.label = " ".into();
+        f.help_text = Some("x".repeat(301));
+        assert_eq!(
+            fields_of(validate_new_custom_field(&f)),
+            ["key", "label", "help_text"]
+        );
+    }
+
+    #[test]
+    fn update_rules() {
+        let ok = UpdateCustomFieldDef {
+            label: Some("New".into()),
+            ..Default::default()
+        };
+        assert!(validate_update_custom_field(&ok, FieldType::Text).is_ok());
+        let blank = UpdateCustomFieldDef {
+            label: Some(" ".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields_of(validate_update_custom_field(&blank, FieldType::Text)),
+            ["label"]
+        );
+        let opts = UpdateCustomFieldDef {
+            options: Some(vec!["a".into()]),
+            ..Default::default()
+        };
+        assert!(validate_update_custom_field(&opts, FieldType::Select).is_ok());
+        assert_eq!(
+            fields_of(validate_update_custom_field(&opts, FieldType::Text)),
+            ["options"]
+        );
+        let clear_help = UpdateCustomFieldDef {
+            help_text: Some(None),
+            ..Default::default()
+        };
+        assert!(validate_update_custom_field(&clear_help, FieldType::Text).is_ok());
+        let long_help = UpdateCustomFieldDef {
+            help_text: Some(Some("x".repeat(301))),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields_of(validate_update_custom_field(&long_help, FieldType::Text)),
+            ["help_text"]
+        );
+    }
+
+    #[test]
+    fn value_rules_by_type() {
+        let cases: &[(FieldType, Value, bool)] = &[
+            (FieldType::Text, json!("hello"), true),
+            (FieldType::Text, json!(""), true),
+            (FieldType::Text, json!(5), false),
+            (FieldType::Text, json!("x".repeat(2001)), false),
+            (FieldType::Number, json!(3.5), true),
+            (FieldType::Number, json!(-2), true),
+            (FieldType::Number, json!("3.5"), false),
+            (FieldType::Date, json!("2026-01-31"), true),
+            (FieldType::Date, json!("2026-02-30"), false),
+            (FieldType::Date, json!("2026-1-05"), false),
+            (FieldType::Date, json!("01/31/2026"), false),
+            (FieldType::Date, json!(20260131), false),
+            (FieldType::Select, json!("red"), true),
+            (FieldType::Select, json!("pink"), false),
+            (FieldType::Select, json!(1), false),
+            (FieldType::Link, json!("https://example.com/x"), true),
+            (FieldType::Link, json!("http://example.com"), true),
+            (FieldType::Link, json!("example.com"), false),
+            (FieldType::Link, json!("ftp://example.com"), false),
+            (FieldType::Boolean, json!(true), true),
+            (FieldType::Boolean, json!(false), true),
+            (FieldType::Boolean, json!("yes"), false),
+        ];
+        for (field_type, value, ok) in cases {
+            let d = def("f", *field_type, false, true, &["red", "blue"]);
+            let m = values(json!({ "f": value }));
+            assert_eq!(
+                validate_values(&[d], &m).is_ok(),
+                *ok,
+                "{field_type:?} with {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn required_and_null_handling() {
+        let req = def("badge", FieldType::Text, true, true, &[]);
+        assert_eq!(
+            fields_of(validate_values(
+                std::slice::from_ref(&req),
+                &values(json!({}))
+            )),
+            ["custom_fields.badge"]
+        );
+        assert_eq!(
+            fields_of(validate_values(
+                std::slice::from_ref(&req),
+                &values(json!({ "badge": null }))
+            )),
+            ["custom_fields.badge"]
+        );
+        assert!(validate_values(&[req], &values(json!({ "badge": "A1" }))).is_ok());
+
+        let opt = def("note", FieldType::Text, false, true, &[]);
+        assert!(validate_values(&[opt], &values(json!({ "note": null }))).is_ok());
+    }
+
+    #[test]
+    fn unknown_key_is_an_error() {
+        let d = def("note", FieldType::Text, false, true, &[]);
+        let r = validate_values(&[d], &values(json!({ "note": "x", "other": 1 })));
+        assert_eq!(fields_of(r), ["custom_fields.other"]);
+    }
+
+    #[test]
+    fn inactive_definitions_are_ignored() {
+        let inactive_required = def("old", FieldType::Text, true, false, &[]);
+        // Not enforced when missing.
+        assert!(
+            validate_values(std::slice::from_ref(&inactive_required), &values(json!({}))).is_ok()
+        );
+        // And a value for it is an unknown field.
+        assert_eq!(
+            fields_of(validate_values(
+                &[inactive_required],
+                &values(json!({ "old": "x" }))
+            )),
+            ["custom_fields.old"]
+        );
+    }
+
+    #[test]
+    fn all_errors_are_reported_together() {
+        let defs = [
+            def("a", FieldType::Number, true, true, &[]),
+            def("b", FieldType::Boolean, false, true, &[]),
+        ];
+        let r = validate_values(&defs, &values(json!({ "b": "no", "zz": 1 })));
+        assert_eq!(
+            fields_of(r),
+            ["custom_fields.zz", "custom_fields.a", "custom_fields.b"]
+        );
+    }
+}

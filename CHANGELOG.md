@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to Open HRMS are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html) as described in
+[docs/engineering/RELEASING.md](docs/engineering/RELEASING.md).
+
+Each entry names the work package (WP) that delivered it; specs are in
+`docs/engineering/work-packages/`.
+
+## [Unreleased]
+
+### Added
+- Version tracking: this changelog, the release policy, `GET /api/v1/version`, the version in the web UI, and `scripts/check-version.sh`.
+- CI on every pull request (format, lint, tests, minimum Rust version, web build, version and changelog checks, dependency audit).
+- Automatic releases: when a new version reaches `main`, it is tagged and published on GitHub with downloads for Linux, macOS and Windows.
+- Pull request and issue templates; weekly Dependabot updates.
+
+### Changed
+- Minimum supported Rust version is 1.94.
+
+## [0.1.0] - 2026-12-05
+
+First working foundation: company setup, people records, employment history, audit log, an MCP server for AI agents, and a web UI. Runs locally (`hrms serve`) on SQLite.
+
+### Added
+- **Product documents:** PRD v0.3 (`docs/PRD.md`) and the HR coverage review (`docs/HR-COVERAGE.md`).
+- **Platform (WP-000):** Rust workspace (`hrms-core`, `hrms-store`, `hrms-api`, `hrms-mcp`, `hrms` binary), SQLite with migrations, users with email/password sign-in, API tokens marked `user` or `agent`, eight built-in access roles with a permission table, the audit log, and field-level encryption (XChaCha20-Poly1305) with a local key file.
+- **Organization setup (WP-000):** legal employers (EIN, address) and work locations (state, time zone).
+- **Job roles (WP-101):** pay basis, default rate, worker eligibility, workers' comp code, EEO-1 category, FLSA exempt eligibility.
+- **Departments (WP-102):** nested departments with cycle prevention and sibling-name uniqueness.
+- **Workers (WP-103):** W-2 employees and 1099 contractors with type-specific rules, self-service access to one's own record, and encrypted sensitive data (SSN/EIN, date of birth, bank details) whose reads and writes are audited with masked values.
+- **Personnel actions (WP-104):** request → approve/reject/cancel → apply for hire, rehire, termination, transfer, leave, type change and more; future-dated actions apply automatically (hourly check); worker history endpoint.
+- **Custom fields (WP-105):** admin-defined fields (text, number, date, select, link, boolean) on workers, validated on save.
+- **MCP server (WP-106):** `hrms mcp` over stdio with 17 tools, acting with the permissions of its token; sensitive data is not exposed.
+- **Web UI (WP-000, WP-107):** sign-in, legal employers, work locations, job roles, departments, workers with detail page and reveal-on-demand sensitive panel, custom fields, audit log.
+- **Agent factory:** engineering guide, backlog, work-package specs, and `hrms-builder` / `hrms-reviewer` agent definitions.
+
+### Fixed
+- PATCH requests can clear optional fields with `null` (WP-108).
+
+[Unreleased]: https://github.com/michaeltkuo/open-hrms/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/michaeltkuo/open-hrms/releases/tag/v0.1.0

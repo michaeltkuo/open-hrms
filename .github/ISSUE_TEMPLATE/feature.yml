@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest something new
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: "What do you need to do?"
+      description: The HR task or problem, not the solution
+    validations:
+      required: true
+  - type: input
+    id: prd
+    attributes:
+      label: Related PRD section
+      description: "e.g. §6.7 Scheduling"

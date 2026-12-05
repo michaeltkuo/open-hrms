@@ -1,0 +1,86 @@
+use std::path::Path;
+use std::str::FromStr;
+
+use hrms_core::{Error, Result};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use sqlx::{Sqlite, Transaction};
+
+use crate::crypto::Crypto;
+
+pub type Tx = Transaction<'static, Sqlite>;
+
+/// Handle to the database and the data-encryption key. Cheap to clone.
+#[derive(Clone)]
+pub struct Store {
+    pub pool: SqlitePool,
+    pub crypto: Crypto,
+}
+
+impl Store {
+    /// Opens (or creates) the SQLite database at `path` and runs migrations.
+    pub async fn open(path: &Path, crypto: Crypto) -> Result<Self> {
+        let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
+            .map_err(Error::internal)?
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(8)
+            .connect_with(opts)
+            .await
+            .map_err(Error::internal)?;
+        let store = Store { pool, crypto };
+        store.migrate().await?;
+        Ok(store)
+    }
+
+    /// A fresh in-memory database, for tests.
+    pub async fn memory() -> Result<Self> {
+        let opts = SqliteConnectOptions::from_str("sqlite::memory:")
+            .map_err(Error::internal)?
+            .foreign_keys(true);
+        // One connection: each in-memory connection would otherwise be its own database.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts)
+            .await
+            .map_err(Error::internal)?;
+        let store = Store {
+            pool,
+            crypto: Crypto::random(),
+        };
+        store.migrate().await?;
+        Ok(store)
+    }
+
+    async fn migrate(&self) -> Result<()> {
+        sqlx::migrate!("./migrations")
+            .run(&self.pool)
+            .await
+            .map_err(Error::internal)
+    }
+
+    pub async fn begin(&self) -> Result<Tx> {
+        self.pool.begin().await.map_err(Error::internal)
+    }
+}
+
+/// Maps sqlx errors to domain errors. Unique-constraint violations become `Conflict`.
+pub fn db_err(e: sqlx::Error) -> Error {
+    if let sqlx::Error::Database(d) = &e {
+        if d.is_unique_violation() {
+            return Error::Conflict(d.message().to_string());
+        }
+        if d.is_foreign_key_violation() {
+            return Error::Validation(vec![hrms_core::FieldError::new(
+                "_",
+                "refers to a record that does not exist",
+            )]);
+        }
+    }
+    Error::internal(e)
+}
+
+pub fn now() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now()
+}

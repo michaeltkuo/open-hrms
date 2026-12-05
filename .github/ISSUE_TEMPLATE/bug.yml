@@ -1,0 +1,15 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes: { label: Version, description: "From `hrms --version` or the bottom of the sidebar" }
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: Steps to reproduce, what you expected, what you saw }
+    validations: { required: true }
+  - type: markdown
+    attributes:
+      value: "Please don't paste real SSNs, bank numbers or other personal data."
