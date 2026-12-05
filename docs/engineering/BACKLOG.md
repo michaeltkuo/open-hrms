@@ -13,10 +13,17 @@ Packages in the same wave touch disjoint files and run in parallel.
 | [WP-103](work-packages/WP-103-workers.md) | Workers + sensitive data | 1 | 000 | ✅ |
 | [WP-105](work-packages/WP-105-custom-fields.md) | Custom field definitions | 1 | 000 | ✅ |
 | [WP-106](work-packages/WP-106-mcp-server.md) | MCP server | 1 | 000 | ✅ |
-| [WP-104](work-packages/WP-104-personnel-actions.md) | Personnel actions | 2 | 103 | 🟦 |
-| [WP-107](work-packages/WP-107-web-ui-people.md) | Web UI for people setup | 2 | 101–105 | 🟦 |
-| WP-108 | Integration: department existence check on workers, custom-field validation on workers, daily `apply_due_actions`, null-clearing PATCH in reference slice, shared address validator, MCP tool fields checked against real handlers | 3 | 101–106 | ⬜ (orchestrator) |
+| [WP-104](work-packages/WP-104-personnel-actions.md) | Personnel actions | 2 | 103 | ✅ |
+| [WP-107](work-packages/WP-107-web-ui-people.md) | Web UI for people setup | 2 | 101–105 | ✅ |
+| WP-108 | Integration: department + custom-field checks on workers, hourly `apply_due_actions`, null-clearing PATCH, MCP tools verified against real API, end-to-end smoke test | 3 | 101–107 | ✅ |
 | WP-109 | Tauri desktop shell wrapping `hrms serve` | 3 | — | ⬜ (needs a machine with WebKitGTK / macOS) |
+
+### v0.1 follow-ups (small, unscheduled)
+- `workers.rs` duplicates the address validator; switch to `hrms_core::organization::validate_address` (now public).
+- `POST /personnel-actions/{id}/approve` requires a JSON body (`{}`); accept an empty body.
+- `apply_due_actions` uses the UTC date; use each work location's time zone.
+- Web UI for personnel actions (request / approve / history on the worker page).
+- `WorkLocation` PATCH has no nullable fields today; keep `double_option` in mind when adding some.
 
 ## v0.2 Offers & onboarding (to be specified)
 Offer templates · structured pay terms (compensation agreements) · PDF generation · e-signature records ·

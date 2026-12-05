@@ -84,6 +84,39 @@ async fn open_store(dir: &Path) -> anyhow::Result<Store> {
     Ok(Store::open(&dir.join("hrms.db"), crypto).await?)
 }
 
+/// Applies approved, future-dated personnel actions once at startup and then hourly.
+/// v0.1 uses the UTC date; per-location time zones come with multi-state rules.
+async fn apply_due_actions_forever(store: Store) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+    loop {
+        tick.tick().await;
+        let today = chrono::Utc::now().date_naive();
+        let orgs: Vec<uuid::Uuid> = match sqlx::query_scalar("SELECT id FROM organizations")
+            .fetch_all(&store.pool)
+            .await
+        {
+            Ok(ids) => ids,
+            Err(e) => {
+                tracing::error!("listing organizations: {e}");
+                continue;
+            }
+        };
+        for org in orgs {
+            match hrms_store::personnel_actions::apply_due_actions(&store, org, today).await {
+                Ok(r) => {
+                    if !r.applied.is_empty() {
+                        tracing::info!("applied {} personnel action(s)", r.applied.len());
+                    }
+                    for (id, err) in r.failed {
+                        tracing::warn!("personnel action {id} could not be applied: {err}");
+                    }
+                }
+                Err(e) => tracing::error!("applying personnel actions: {e}"),
+            }
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
@@ -122,6 +155,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Serve { port, lan, web_dir } => {
             let store = open_store(&cli.data_dir).await?;
+            tokio::spawn(apply_due_actions_forever(store.clone()));
             let mut app = hrms_api::router(hrms_api::AppState { store });
             if web_dir.join("index.html").exists() {
                 let spa = tower_http::services::ServeDir::new(&web_dir).fallback(
