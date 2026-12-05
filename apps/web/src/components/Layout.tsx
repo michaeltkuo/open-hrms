@@ -5,6 +5,10 @@ import { signOut } from "../lib/api";
 const NAV: { to: string; label: string }[] = [
   { to: "/employers", label: "Legal employers" },
   { to: "/locations", label: "Work locations" },
+  { to: "/roles", label: "Job roles" },
+  { to: "/departments", label: "Departments" },
+  { to: "/workers", label: "Workers" },
+  { to: "/custom-fields", label: "Custom fields" },
   { to: "/audit", label: "Audit log" },
 ];
 

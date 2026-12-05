@@ -5,6 +5,11 @@ import { LoginPage } from "./pages/LoginPage";
 import { EmployersPage } from "./pages/EmployersPage";
 import { LocationsPage } from "./pages/LocationsPage";
 import { AuditPage } from "./pages/AuditPage";
+import { JobRolesPage } from "./pages/JobRolesPage";
+import { DepartmentsPage } from "./pages/DepartmentsPage";
+import { WorkersPage } from "./pages/WorkersPage";
+import { WorkerDetailPage } from "./pages/WorkerDetailPage";
+import { CustomFieldsPage } from "./pages/CustomFieldsPage";
 
 /**
  * Routes. Each work package adds its page here and a link in `components/Layout.tsx` NAV.
@@ -18,7 +23,11 @@ export function App() {
         <Route path="/employers" element={<EmployersPage />} />
         <Route path="/locations" element={<LocationsPage />} />
         <Route path="/audit" element={<AuditPage />} />
-        {/* WP-107 adds: /roles, /departments, /workers, /workers/:id, /custom-fields */}
+        <Route path="/roles" element={<JobRolesPage />} />
+        <Route path="/departments" element={<DepartmentsPage />} />
+        <Route path="/workers" element={<WorkersPage />} />
+        <Route path="/workers/:id" element={<WorkerDetailPage />} />
+        <Route path="/custom-fields" element={<CustomFieldsPage />} />
       </Route>
     </Routes>
   );
