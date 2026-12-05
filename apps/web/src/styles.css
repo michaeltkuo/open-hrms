@@ -19,10 +19,10 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
 th { color: var(--muted); font-weight: 600; background: #fafaf8; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-top: 24px; }
 .form { display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
-.row { display: flex; gap: 12px; } .row > * { flex: 1; }
+.row { display: flex; gap: 12px; } .row > * { flex: 1; min-width: 0; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.88rem; }
 .field span { color: var(--muted); }
-input, select, textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+input, select, textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
 button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 0; background: var(--accent); color: var(--accent-text); cursor: pointer; align-self: flex-start; }
 button:disabled { opacity: 0.6; }
 button.link { background: none; color: var(--accent); padding: 0; }
