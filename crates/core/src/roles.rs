@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 use crate::money::Cents;
+use crate::serde_util::{trimmed_double_opt, trimmed_opt};
 use crate::validate::Validator;
 use crate::{Error, FieldError, Result};
 
@@ -147,12 +148,15 @@ pub struct JobRole {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewJobRole {
     pub name: String,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub description: Option<String>,
     pub default_pay_basis: PayBasis,
     pub default_rate: Option<Cents>,
     pub eligibility: WorkerEligibility,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub workers_comp_code: Option<String>,
     pub eeo1_category: Option<Eeo1Category>,
     /// Defaults to `false` when absent.
@@ -162,15 +166,16 @@ pub struct NewJobRole {
 /// Partial update. Nullable fields are `Option<Option<T>>`: absent = leave unchanged,
 /// `null` = clear, a value = set.
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateJobRole {
     pub name: Option<String>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
     pub description: Option<Option<String>>,
     pub default_pay_basis: Option<PayBasis>,
     #[serde(default, deserialize_with = "double_option")]
     pub default_rate: Option<Option<Cents>>,
     pub eligibility: Option<WorkerEligibility>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
     pub workers_comp_code: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub eeo1_category: Option<Option<Eeo1Category>>,
@@ -210,7 +215,7 @@ pub fn validate_new_job_role(input: &NewJobRole) -> Result<()> {
     v.required("name", &input.name, MAX_NAME);
     v.optional("description", input.description.as_deref(), MAX_DESCRIPTION);
     if let Some(rate) = input.default_rate {
-        v.check(!rate.is_negative(), "default_rate", "must not be negative");
+        v.money("default_rate", rate);
     }
     if let Some(code) = &input.workers_comp_code {
         v.check(
@@ -239,7 +244,7 @@ pub fn validate_update_job_role(input: &UpdateJobRole) -> Result<()> {
         v.optional("description", Some(desc), MAX_DESCRIPTION);
     }
     if let Some(Some(rate)) = input.default_rate {
-        v.check(!rate.is_negative(), "default_rate", "must not be negative");
+        v.money("default_rate", rate);
     }
     if let Some(Some(code)) = &input.workers_comp_code {
         v.check(
@@ -265,6 +270,66 @@ pub fn check_merged_exempt_rule(exempt: bool, basis: PayBasis) -> Result<()> {
         )]));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod input_rules_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn base() -> Value {
+        json!({"name": "Second Shooter", "default_pay_basis": "hourly", "eligibility": "both"})
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let mut v = base();
+        assert!(serde_json::from_value::<NewJobRole>(v.clone()).is_ok());
+        v["salary"] = json!(1);
+        assert!(serde_json::from_value::<NewJobRole>(v).is_err());
+        assert!(serde_json::from_value::<UpdateJobRole>(json!({"name": "x"})).is_ok());
+        assert!(serde_json::from_value::<UpdateJobRole>(json!({"salary": 1})).is_err());
+    }
+
+    #[test]
+    fn optional_text_is_trimmed() {
+        let mut v = base();
+        v["description"] = json!("  ");
+        v["workers_comp_code"] = json!(" 8810 ");
+        let r: NewJobRole = serde_json::from_value(v).unwrap();
+        assert_eq!(r.description, None);
+        assert_eq!(r.workers_comp_code.as_deref(), Some("8810"));
+
+        let u: UpdateJobRole =
+            serde_json::from_value(json!({"description": " ", "workers_comp_code": " 8810 "}))
+                .unwrap();
+        assert_eq!(u.description, Some(None));
+        assert_eq!(u.workers_comp_code, Some(Some("8810".into())));
+    }
+
+    #[test]
+    fn default_rate_is_bounded_and_name_rejects_control_characters() {
+        for (cents, ok) in [
+            (0, true),
+            (100_000_000, true),
+            (100_000_001, false),
+            (-1, false),
+        ] {
+            let mut v = base();
+            v["default_rate"] = json!(cents);
+            let r: NewJobRole = serde_json::from_value(v).unwrap();
+            assert_eq!(validate_new_job_role(&r).is_ok(), ok, "{cents}");
+        }
+
+        let mut v = base();
+        v["name"] = json!("Second\u{0}Shooter");
+        let r: NewJobRole = serde_json::from_value(v).unwrap();
+        let Err(Error::Validation(errs)) = validate_new_job_role(&r) else {
+            panic!("expected validation error")
+        };
+        assert_eq!(errs[0].field, "name");
+        assert_eq!(errs[0].message, "contains control characters");
+    }
 }
 
 #[cfg(test)]

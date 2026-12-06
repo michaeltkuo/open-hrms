@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::Result;
-use crate::serde_util::double_option;
+use crate::serde_util::{double_option, trimmed_double_opt, trimmed_opt};
 use crate::validate::Validator;
 
 /// A team or unit inside the organization.
@@ -23,8 +23,10 @@ pub struct Department {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewDepartment {
     pub name: String,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub code: Option<String>,
     pub parent_id: Option<Uuid>,
 }
@@ -32,9 +34,10 @@ pub struct NewDepartment {
 /// Input for updating a department. Absent leaves a field as is; `null` clears `code` or `parent_id`
 /// (WP-113).
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateDepartment {
     pub name: Option<String>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
     pub code: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub parent_id: Option<Option<Uuid>>,
@@ -97,6 +100,36 @@ pub fn validate_update_department(input: &UpdateDepartment) -> Result<()> {
         check_code(&mut v, "code", code);
     }
     v.finish()
+}
+
+#[cfg(test)]
+mod input_rules_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        assert!(serde_json::from_value::<NewDepartment>(json!({"name": "Ops"})).is_ok());
+        assert!(
+            serde_json::from_value::<NewDepartment>(json!({"name": "Ops", "budget": 1})).is_err()
+        );
+        assert!(serde_json::from_value::<UpdateDepartment>(json!({"active": false})).is_ok());
+        assert!(serde_json::from_value::<UpdateDepartment>(json!({"budget": 1})).is_err());
+    }
+
+    #[test]
+    fn code_is_trimmed_before_it_is_checked() {
+        let d: NewDepartment =
+            serde_json::from_value(json!({"name": "Ops", "code": " OPS "})).unwrap();
+        assert_eq!(d.code.as_deref(), Some("OPS"));
+        assert!(validate_new_department(&d).is_ok());
+
+        let blank: NewDepartment =
+            serde_json::from_value(json!({"name": "Ops", "code": "   "})).unwrap();
+        assert_eq!(blank.code, None);
+        let u: UpdateDepartment = serde_json::from_value(json!({"code": " "})).unwrap();
+        assert_eq!(u.code, Some(None));
+    }
 }
 
 #[cfg(test)]
