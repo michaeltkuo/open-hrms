@@ -65,7 +65,28 @@ impl TryFrom<JobRoleRow> for JobRole {
 
 const COLS: &str = "id, organization_id, name, description, default_pay_basis, default_rate_cents, eligibility, workers_comp_code, eeo1_category, flsa_exempt_eligible, active, created_at, updated_at";
 
-/// Creates a job role. Name uniqueness (case-insensitive) is enforced by the table.
+/// True when another job role in the organization (active or not) has this name, compared with
+/// Rust's `to_lowercase` so Unicode case folds too. `except` is the role being changed.
+async fn role_name_taken(
+    conn: &mut sqlx::sqlite::SqliteConnection,
+    org: Uuid,
+    name: &str,
+    except: Option<Uuid>,
+) -> Result<bool> {
+    let rows = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT id, name FROM job_roles WHERE organization_id = ?",
+    )
+    .bind(org)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    let wanted = name.to_lowercase();
+    Ok(rows
+        .iter()
+        .any(|(id, n)| Some(*id) != except && n.to_lowercase() == wanted))
+}
+
+/// Creates a job role. The name must be unique in the organization, ignoring case.
 pub async fn create_job_role(store: &Store, actor: &Actor, input: NewJobRole) -> Result<JobRole> {
     actor.require(Permission::OrgWrite)?;
     validate_new_job_role(&input)?;
@@ -86,6 +107,9 @@ pub async fn create_job_role(store: &Store, actor: &Actor, input: NewJobRole) ->
         updated_at: t,
     };
     let mut tx = store.begin().await?;
+    if role_name_taken(&mut tx, r.organization_id, &r.name, None).await? {
+        return Err(Error::Conflict("name already in use".into()));
+    }
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO job_roles ({COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )))
@@ -192,6 +216,11 @@ pub async fn update_job_role(
     check_merged_exempt_rule(after.flsa_exempt_eligible, after.default_pay_basis)?;
     after.updated_at = now();
     let mut tx = store.begin().await?;
+    if after.name != before.name
+        && role_name_taken(&mut tx, actor.organization_id, &after.name, Some(id)).await?
+    {
+        return Err(Error::Conflict("name already in use".into()));
+    }
     sqlx::query(
         "UPDATE job_roles SET name = ?, description = ?, default_pay_basis = ?, default_rate_cents = ?,
          eligibility = ?, workers_comp_code = ?, eeo1_category = ?, flsa_exempt_eligible = ?,
@@ -280,7 +309,6 @@ mod tests {
             &AuditQuery {
                 entity_type: Some("job_role".into()),
                 entity_id: Some(r.id),
-                ..Default::default()
             },
         )
         .await

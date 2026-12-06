@@ -382,8 +382,8 @@ impl std::fmt::Debug for SensitivePatch {
 }
 
 /// Filters for `list_workers`. `q` matches legal first/last name, preferred name or email, case-insensitively.
+/// Query-string filter: it shares the query with paging (`limit`, `offset`), so unknown keys are not rejected here.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WorkerFilter {
     pub status: Option<WorkerStatus>,
     pub worker_type: Option<WorkerType>,
@@ -705,7 +705,6 @@ mod input_rules_tests {
         );
         assert!(serde_json::from_value::<SensitiveData>(json!({"ssn": "123-45-6789"})).is_err());
         assert!(serde_json::from_value::<WorkerFilter>(json!({"q": "ada"})).is_ok());
-        assert!(serde_json::from_value::<WorkerFilter>(json!({"name": "ada"})).is_err());
     }
 
     #[test]

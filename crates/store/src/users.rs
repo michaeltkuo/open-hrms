@@ -324,6 +324,14 @@ pub async fn create_token(
             "must be user or agent",
         )]));
     }
+    // The name is trimmed and must be 1 to 100 characters with no control characters.
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
+        return Err(Error::Validation(vec![hrms_core::FieldError::new(
+            "name",
+            "must be 1 to 100 characters with no control characters",
+        )]));
+    }
     get_user(store, actor.organization_id, user_id).await?;
     let token = generate_token();
     let id = new_id();

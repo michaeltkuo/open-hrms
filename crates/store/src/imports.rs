@@ -853,9 +853,18 @@ mod tests {
     }
 
     async fn list_all(store: &Store, owner: &Actor) -> Vec<Worker> {
-        list_workers(store, owner, &WorkerFilter::default())
-            .await
-            .unwrap()
+        list_workers(
+            store,
+            owner,
+            &WorkerFilter::default(),
+            crate::db::Page {
+                limit: 1000,
+                offset: 0,
+            },
+        )
+        .await
+        .unwrap()
+        .0
     }
 
     #[tokio::test]

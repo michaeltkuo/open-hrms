@@ -459,7 +459,7 @@ mod tests {
             store,
             owner,
             NewLegalEmployer {
-                name: "Studio LLC".into(),
+                name: format!("Studio LLC {}", uuid::Uuid::now_v7()),
                 ein: None,
                 address: Address {
                     line1: "1 Main St".into(),

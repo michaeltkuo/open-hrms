@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::audit;
-use crate::db::{Tx, db_err, now};
+use crate::db::{Page, Tx, db_err, now};
 use crate::workers::{apply_employment_change, preview_employment_change};
 
 const ACTION: &str = "personnel_action";
@@ -540,15 +540,50 @@ async fn apply_one(store: &Store, system: &Actor, id: Uuid, today: NaiveDate) ->
     Ok(())
 }
 
-/// Lists actions, newest effective date first. Needs `PersonnelActionsRead`.
+/// Lists actions, newest effective date first. Needs `PersonnelActionsRead`. Returns one page and
+/// the total number of matching actions (before paging).
 pub async fn list_actions(
     store: &Store,
     actor: &Actor,
     worker_id: Option<Uuid>,
     status: Option<ActionStatus>,
-) -> Result<Vec<PersonnelAction>> {
+    page: Page,
+) -> Result<(Vec<PersonnelAction>, i64)> {
     actor.require(Permission::PersonnelActionsRead)?;
-    fetch_actions(store, actor.organization_id, worker_id, status).await
+    let status = status.map(|s| s.as_str());
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM personnel_actions WHERE organization_id = ?
+         AND (? IS NULL OR worker_id = ?) AND (? IS NULL OR status = ?)",
+    )
+    .bind(actor.organization_id)
+    .bind(worker_id)
+    .bind(worker_id)
+    .bind(status)
+    .bind(status)
+    .fetch_one(&store.pool)
+    .await
+    .map_err(db_err)?;
+    let rows = sqlx::query_as::<_, ActionRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {ACTION_COLS} FROM personnel_actions WHERE organization_id = ?
+         AND (? IS NULL OR worker_id = ?) AND (? IS NULL OR status = ?)
+         ORDER BY effective_date DESC, created_at DESC
+         LIMIT ? OFFSET ?"
+    )))
+    .bind(actor.organization_id)
+    .bind(worker_id)
+    .bind(worker_id)
+    .bind(status)
+    .bind(status)
+    .bind(page.limit)
+    .bind(page.offset)
+    .fetch_all(&store.pool)
+    .await
+    .map_err(db_err)?;
+    let actions = rows
+        .into_iter()
+        .map(PersonnelAction::try_from)
+        .collect::<Result<Vec<_>>>()?;
+    Ok((actions, total))
 }
 
 /// One worker's actions, newest effective date first. Allowed for the worker themself (WP-112), or with
@@ -646,7 +681,8 @@ pub async fn insert_action_in_tx(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audit::{AuditQuery, list as audit_list};
+    use crate::audit::{AuditQuery, list_page as audit_list};
+    use crate::db::Page;
     use crate::organization::create_legal_employer;
     use crate::testing::{actor_with, setup};
     use crate::workers::{create_worker, get_worker};
@@ -665,7 +701,8 @@ mod tests {
             store,
             owner,
             NewLegalEmployer {
-                name: "Studio LLC".into(),
+                // Employer names are unique per organization, so each fixture gets its own.
+                name: format!("Studio {}", hrms_core::ids::new_id()),
                 ein: None,
                 address: Address {
                     line1: "1 Main St".into(),
@@ -763,9 +800,14 @@ mod tests {
                 entity_id: Some(a.id),
                 ..Default::default()
             },
+            Page {
+                limit: 1000,
+                offset: 0,
+            },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         assert!(log.iter().any(|l| l.action == "request"));
     }
 
@@ -996,18 +1038,50 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            list_actions(&store, &owner, None, None)
-                .await
-                .unwrap()
-                .len(),
+            list_actions(
+                &store,
+                &owner,
+                None,
+                None,
+                Page {
+                    limit: 1000,
+                    offset: 0
+                }
+            )
+            .await
+            .unwrap()
+            .0
+            .len(),
             2
         );
-        let mine = list_actions(&store, &owner, Some(w1), None).await.unwrap();
+        let mine = list_actions(
+            &store,
+            &owner,
+            Some(w1),
+            None,
+            Page {
+                limit: 1000,
+                offset: 0,
+            },
+        )
+        .await
+        .unwrap()
+        .0;
         assert_eq!(mine.len(), 1);
         assert_eq!(mine[0].id, a.id);
-        let pending = list_actions(&store, &owner, None, Some(ActionStatus::Pending))
-            .await
-            .unwrap();
+        let pending = list_actions(
+            &store,
+            &owner,
+            None,
+            Some(ActionStatus::Pending),
+            Page {
+                limit: 1000,
+                offset: 0,
+            },
+        )
+        .await
+        .unwrap()
+        .0;
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].worker_id, w2);
     }
@@ -1223,9 +1297,19 @@ mod tests {
         let failed = get_action(&store, &owner, late.id).await.unwrap();
         assert_eq!(failed.status, ActionStatus::Failed);
         assert!(failed.decision_note.unwrap().contains("terminated"));
-        let listed = list_actions(&store, &owner, None, Some(ActionStatus::Failed))
-            .await
-            .unwrap();
+        let listed = list_actions(
+            &store,
+            &owner,
+            None,
+            Some(ActionStatus::Failed),
+            Page {
+                limit: 1000,
+                offset: 0,
+            },
+        )
+        .await
+        .unwrap()
+        .0;
         assert_eq!(listed.len(), 1);
 
         // A failed action is never retried.
@@ -1309,10 +1393,20 @@ mod tests {
             Err(Error::NotFound(_))
         ));
         assert!(
-            list_actions(&store, &outsider, None, None)
-                .await
-                .unwrap()
-                .is_empty()
+            list_actions(
+                &store,
+                &outsider,
+                None,
+                None,
+                Page {
+                    limit: 1000,
+                    offset: 0
+                }
+            )
+            .await
+            .unwrap()
+            .0
+            .is_empty()
         );
         assert!(matches!(
             approve_action(&store, &outsider, a.id, no_note(), day(TODAY)).await,

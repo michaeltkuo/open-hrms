@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::audit;
 use crate::crypto::Crypto;
-use crate::db::{Tx, db_err, now};
+use crate::db::{Page, Tx, db_err, now};
 
 const WORKER: &str = "worker";
 
@@ -524,8 +524,25 @@ pub async fn get_worker(store: &Store, actor: &Actor, id: Uuid) -> Result<Worker
     load_worker(&mut conn, actor.organization_id, id).await
 }
 
-/// Lists workers, sorted by last name. Filters are optional and combine with AND.
-pub async fn list_workers(store: &Store, actor: &Actor, f: &WorkerFilter) -> Result<Vec<Worker>> {
+/// The WHERE clause of `list_workers`. Its binds, in order: org, then each optional filter's
+/// pair (status, worker type, location, then the search pattern four times).
+const WORKER_FILTER: &str = "organization_id = ?
+           AND (? IS NULL OR status = ?)
+           AND (? IS NULL OR worker_type = ?)
+           AND (? IS NULL OR home_location_id = ?)
+           AND (? IS NULL OR legal_first_name LIKE ? ESCAPE '\\'
+                          OR legal_last_name LIKE ? ESCAPE '\\'
+                          OR preferred_name LIKE ? ESCAPE '\\'
+                          OR email LIKE ? ESCAPE '\\')";
+
+/// Lists workers, sorted by last name. Filters are optional and combine with AND. Returns one page
+/// and the total number of matching workers (before paging).
+pub async fn list_workers(
+    store: &Store,
+    actor: &Actor,
+    f: &WorkerFilter,
+    page: Page,
+) -> Result<(Vec<Worker>, i64)> {
     actor.require(Permission::WorkersRead)?;
     let status = f.status.map(WorkerStatus::as_str);
     let worker_type = f.worker_type.map(WorkerType::as_str);
@@ -534,17 +551,8 @@ pub async fn list_workers(store: &Store, actor: &Actor, f: &WorkerFilter) -> Res
             .map(str::trim)
             .filter(|q| !q.is_empty())
             .map(|q| format!("%{}%", escape_like(q)));
-    let rows = sqlx::query_as::<_, WorkerRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT {WORKER_COLS} FROM workers
-         WHERE organization_id = ?
-           AND (? IS NULL OR status = ?)
-           AND (? IS NULL OR worker_type = ?)
-           AND (? IS NULL OR home_location_id = ?)
-           AND (? IS NULL OR legal_first_name LIKE ? ESCAPE '\\'
-                          OR legal_last_name LIKE ? ESCAPE '\\'
-                          OR preferred_name LIKE ? ESCAPE '\\'
-                          OR email LIKE ? ESCAPE '\\')
-         ORDER BY legal_last_name, legal_first_name, id"
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM workers WHERE {WORKER_FILTER}"
     )))
     .bind(actor.organization_id)
     .bind(status)
@@ -558,10 +566,36 @@ pub async fn list_workers(store: &Store, actor: &Actor, f: &WorkerFilter) -> Res
     .bind(pattern.as_deref())
     .bind(pattern.as_deref())
     .bind(pattern.as_deref())
+    .fetch_one(&store.pool)
+    .await
+    .map_err(db_err)?;
+    let rows = sqlx::query_as::<_, WorkerRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {WORKER_COLS} FROM workers WHERE {WORKER_FILTER}
+         ORDER BY legal_last_name, legal_first_name, id
+         LIMIT ? OFFSET ?"
+    )))
+    .bind(actor.organization_id)
+    .bind(status)
+    .bind(status)
+    .bind(worker_type)
+    .bind(worker_type)
+    .bind(f.location_id)
+    .bind(f.location_id)
+    .bind(pattern.as_deref())
+    .bind(pattern.as_deref())
+    .bind(pattern.as_deref())
+    .bind(pattern.as_deref())
+    .bind(pattern.as_deref())
+    .bind(page.limit)
+    .bind(page.offset)
     .fetch_all(&store.pool)
     .await
     .map_err(db_err)?;
-    rows.into_iter().map(Worker::try_from).collect()
+    let workers = rows
+        .into_iter()
+        .map(Worker::try_from)
+        .collect::<Result<Vec<_>>>()?;
+    Ok((workers, total))
 }
 
 /// Updates identity and contact fields. Allowed with `WorkersWrite`, or by the worker themself.
@@ -929,6 +963,7 @@ pub async fn set_sensitive(
 mod tests {
     use super::*;
     use crate::audit::{AuditQuery, list as audit_list};
+    use crate::db::Page;
     use crate::organization::{create_legal_employer, create_work_location};
     use crate::testing::{actor_with, setup};
     use crate::users::{NewUser, authenticate, create_token, create_user};
@@ -1131,7 +1166,20 @@ mod tests {
         };
         let all = WorkerFilter::default();
         assert_eq!(
-            names(list_workers(&store, &owner, &all).await.unwrap()),
+            names(
+                list_workers(
+                    &store,
+                    &owner,
+                    &all,
+                    Page {
+                        limit: 1000,
+                        offset: 0
+                    }
+                )
+                .await
+                .unwrap()
+                .0
+            ),
             ["Hopper", "Lovelace", "Turing"]
         );
         let active = WorkerFilter {
@@ -1139,7 +1187,20 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            names(list_workers(&store, &owner, &active).await.unwrap()),
+            names(
+                list_workers(
+                    &store,
+                    &owner,
+                    &active,
+                    Page {
+                        limit: 1000,
+                        offset: 0
+                    }
+                )
+                .await
+                .unwrap()
+                .0
+            ),
             ["Hopper", "Lovelace"]
         );
         let contractors = WorkerFilter {
@@ -1147,7 +1208,20 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            names(list_workers(&store, &owner, &contractors).await.unwrap()),
+            names(
+                list_workers(
+                    &store,
+                    &owner,
+                    &contractors,
+                    Page {
+                        limit: 1000,
+                        offset: 0
+                    }
+                )
+                .await
+                .unwrap()
+                .0
+            ),
             ["Hopper"]
         );
         let at_hq = WorkerFilter {
@@ -1155,7 +1229,20 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            names(list_workers(&store, &owner, &at_hq).await.unwrap()),
+            names(
+                list_workers(
+                    &store,
+                    &owner,
+                    &at_hq,
+                    Page {
+                        limit: 1000,
+                        offset: 0
+                    }
+                )
+                .await
+                .unwrap()
+                .0
+            ),
             ["Lovelace"]
         );
         let q = |s: &str| WorkerFilter {
@@ -1163,33 +1250,104 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            names(list_workers(&store, &owner, &q("LOVE")).await.unwrap()),
+            names(
+                list_workers(
+                    &store,
+                    &owner,
+                    &q("LOVE"),
+                    Page {
+                        limit: 1000,
+                        offset: 0
+                    }
+                )
+                .await
+                .unwrap()
+                .0
+            ),
             ["Lovelace"]
         );
         assert_eq!(
-            names(list_workers(&store, &owner, &q("countess")).await.unwrap()),
+            names(
+                list_workers(
+                    &store,
+                    &owner,
+                    &q("countess"),
+                    Page {
+                        limit: 1000,
+                        offset: 0
+                    }
+                )
+                .await
+                .unwrap()
+                .0
+            ),
             ["Lovelace"]
         );
         assert_eq!(
-            names(list_workers(&store, &owner, &q("ALAN@X")).await.unwrap()),
+            names(
+                list_workers(
+                    &store,
+                    &owner,
+                    &q("ALAN@X"),
+                    Page {
+                        limit: 1000,
+                        offset: 0
+                    }
+                )
+                .await
+                .unwrap()
+                .0
+            ),
             ["Turing"]
         );
         assert_eq!(
-            names(list_workers(&store, &owner, &q("   ")).await.unwrap()).len(),
+            names(
+                list_workers(
+                    &store,
+                    &owner,
+                    &q("   "),
+                    Page {
+                        limit: 1000,
+                        offset: 0
+                    }
+                )
+                .await
+                .unwrap()
+                .0
+            )
+            .len(),
             3
         );
         // Wildcards in the query are literal, not patterns.
         assert!(
-            list_workers(&store, &owner, &q("%"))
-                .await
-                .unwrap()
-                .is_empty()
+            list_workers(
+                &store,
+                &owner,
+                &q("%"),
+                Page {
+                    limit: 1000,
+                    offset: 0
+                }
+            )
+            .await
+            .unwrap()
+            .0
+            .is_empty()
         );
         assert!(
-            list_workers(&store, &owner, &q("_"))
-                .await
-                .unwrap()
-                .is_empty()
+            list_workers(
+                &store,
+                &owner,
+                &q("_"),
+                Page {
+                    limit: 1000,
+                    offset: 0
+                }
+            )
+            .await
+            .unwrap()
+            .0
+            .is_empty()
         );
     }
 
@@ -1212,10 +1370,19 @@ mod tests {
         );
         // Nothing was written.
         assert!(
-            list_workers(&store, &owner, &WorkerFilter::default())
-                .await
-                .unwrap()
-                .is_empty()
+            list_workers(
+                &store,
+                &owner,
+                &WorkerFilter::default(),
+                Page {
+                    limit: 1000,
+                    offset: 0
+                }
+            )
+            .await
+            .unwrap()
+            .0
+            .is_empty()
         );
         // A candidate with a planned start date is fine.
         let w = create_worker(&store, &owner, new_worker(e.id, "Ada", "Lovelace"))
@@ -1395,10 +1562,19 @@ mod tests {
             Err(Error::Forbidden(_))
         ));
         assert_eq!(
-            list_workers(&store, &manager, &WorkerFilter::default())
-                .await
-                .unwrap()
-                .len(),
+            list_workers(
+                &store,
+                &manager,
+                &WorkerFilter::default(),
+                Page {
+                    limit: 1000,
+                    offset: 0
+                }
+            )
+            .await
+            .unwrap()
+            .0
+            .len(),
             1
         );
         assert!(matches!(
@@ -1442,7 +1618,16 @@ mod tests {
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            list_workers(&store, &emp, &WorkerFilter::default()).await,
+            list_workers(
+                &store,
+                &emp,
+                &WorkerFilter::default(),
+                Page {
+                    limit: 1000,
+                    offset: 0
+                }
+            )
+            .await,
             Err(Error::Forbidden(_))
         ));
 
@@ -1503,10 +1688,19 @@ mod tests {
             Err(Error::NotFound(_))
         ));
         assert!(
-            list_workers(&store, &other, &WorkerFilter::default())
-                .await
-                .unwrap()
-                .is_empty()
+            list_workers(
+                &store,
+                &other,
+                &WorkerFilter::default(),
+                Page {
+                    limit: 1000,
+                    offset: 0
+                }
+            )
+            .await
+            .unwrap()
+            .0
+            .is_empty()
         );
     }
 
