@@ -603,7 +603,7 @@ mod tests {
     async fn warnings_are_returned_and_never_block() {
         let (store, owner) = setup().await;
         let (worker, _) = fixture(&store, &owner).await;
-        // Florida minimum wage is the federal $7.25; $7.00 saves with a warning.
+        // Florida minimum wage on 2026-01-01 is $14.00; $7.00 saves with a warning.
         let (_, warnings) = create_agreement(
             &store,
             &owner,
@@ -616,7 +616,7 @@ mod tests {
             warnings,
             vec![Warning::BelowMinimumWage {
                 line: 0,
-                minimum: Cents(725)
+                minimum: Cents(1400)
             }]
         );
     }
