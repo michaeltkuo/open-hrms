@@ -49,7 +49,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | WP | Title | Wave | Depends on | Status |
 |---|---|---|---|---|
 | WP-200 | Scaffold: Rust + web routes/nav/stub pages, public routes outside sign-in | 0 | v0.1.1 | ✅ |
-| [WP-201](work-packages/WP-201-rules.md) | Rules tables: federal, FL, GA | A | 200 | ⬜ |
+| [WP-201](work-packages/WP-201-rules.md) | Rules tables: federal, FL, GA | A | 200 | ✅ |
 | [WP-202](work-packages/WP-202-notifications.md) | Notifications + email delivery | A | 200 | ⬜ |
 | [WP-203](work-packages/WP-203-accounts.md) | Accounts: invites, reset, sessions, rate limit, logout | A | 200, 114b | ⬜ |
 | [WP-204](work-packages/WP-204-signatures.md) | E-signature records | A | 200 | ✅ |

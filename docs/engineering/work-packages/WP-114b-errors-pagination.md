@@ -5,7 +5,7 @@ Runs after WP-113 is merged, beside WP-114a and WP-115.
 
 ## Files you own
 - `crates/api/src/extract.rs`, `crates/api/src/error.rs`
-- `crates/api/src/routes/*.rs` (handlers + tests)
+- the v0.1 route files only: `crates/api/src/routes/{auth,audit,custom_fields,departments,organization,personnel_actions,roles,system,workers}.rs` (handlers + tests). Other route files belong to v0.2+ work packages running in parallel; they switch to the new extractors themselves.
 - `crates/store/src/db.rs`: `db_err` only
 - `crates/store/src/{organization,roles,departments,custom_fields,workers,personnel_actions,audit,users}.rs`:
   only the list functions (pagination), the uniqueness checks below, and `create_token`'s name check

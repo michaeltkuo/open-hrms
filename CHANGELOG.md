@@ -17,6 +17,7 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Dependencies: argon2 0.6 (password hashing) and chacha20poly1305 0.11 (field encryption). Existing password hashes and encrypted fields still work; tests now check data written by v0.1.0.
 
 ### Added
+- Rules tables for federal, Florida and Georgia: minimum wage by date (Florida $15.00 from Sept 30, 2026), new-hire report deadlines, E-Verify thresholds, I-9 deadlines and onboarding requirements per worker type and state, each with its source (`GET /rules/...`, WP-201).
 - E-signature records: consent, typed name, timestamp, IP, browser and a SHA-256 hash of the exact document, with a printable certificate (WP-204).
 
 ### Security
