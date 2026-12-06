@@ -1,9 +1,28 @@
 # Open HRMS: Product Requirements Document
 
-**Status:** Draft v0.3 · **Last updated:** 2026-12-05 · **License:** MIT
+**Status:** Draft v0.4 · **Last updated:** 2026-12-06 · **License:** MIT
 
 Companion: [HR Coverage Review](HR-COVERAGE.md), a check of this PRD against the
 full employee lifecycle and US compliance obligations.
+
+### Changes from v0.3
+
+From the v0.1 trial (`docs/engineering/findings/2026-12-v0.1-trial.md`) and the roadmap review:
+- **Pay bases** gain `per_unit` (with a unit label, e.g. "$0.50 per image") and `commission`
+  (percentage of booked or collected revenue, optional base and draw) (OFR-3, PRL-2).
+- **Contracting entity**: for contractors, the legal employer field is called the
+  contracting entity in wording and UI (PPL-3, OFR-2).
+- **Bulk import** (PPL-7) is scheduled for v0.2 with a Patriot employee-export column profile.
+- **Accounts and notifications** move into v0.2: invites that link a login to a worker,
+  password reset, session expiry, login rate limiting (PLT-7), in-app and email notifications (PLT-4).
+- **Agent actions need a human** (PLT-8): agent tokens can propose but not complete selected
+  operations; a person approves them. Agent tokens never read sensitive data.
+- **Rules tables** for federal, Florida and Georgia ship in v0.2 as versioned data (ONB-6).
+- **Webhooks** and **pay schedules** move to v0.3; **time off** moves to v0.4 so it feeds pay runs;
+  **self-service pay and tax documents** in v0.4; every milestone ships its own MCP tools.
+- **Corporate demo items** in v0.5: terminology, starter templates, scoped permissions (PLT-2).
+- Employees can read their own personnel action history (PA, PPL-11).
+- New milestone **v0.1.1 Hardening** before v0.2.
 
 ### Changes from v0.2
 
@@ -208,7 +227,7 @@ Priority: **P0** = v1 blocker, **P1** = v1 if possible, **P2** = later.
 | PPL-4 | Contractors: individual or business, business name, TIN type (SSN/EIN) | P0 |
 | PPL-5 | Manager / approver assignment | P0 |
 | PPL-6 | Sensitive data (SSN/TIN, bank, DOB) encrypted, permission-gated, access logged | P0 |
-| PPL-7 | Bulk import from CSV | P1 |
+| PPL-7 | Bulk import from CSV with dry run and a saved column profile (first profile: Patriot employee export) | P0 (v0.2) |
 | PPL-8 | Termination / offboarding (see §6.18) | P0 |
 | PPL-9 | Rehire: returning worker keeps history; rehire-eligibility flag checked | P1 |
 | PPL-10 | Voluntary self-identification (race/ethnicity, sex, veteran, disability), optional, hidden from managers, reporting only | P1 |
@@ -246,7 +265,7 @@ Offer template ─▶ Draft offer ─▶ Sent ─▶ Accepted ─┬─▶ Worke
 |---|---|---|
 | OFR-1 | **Offer templates** with merge fields, separate defaults for W-2 offer letters and 1099 contractor agreements / work-for-hire | P0 |
 | OFR-2 | Draft an offer: worker type, legal employer, roles, pay terms (below), start date, location, schedule expectations, custom clauses | P0 |
-| OFR-3 | **Structured pay terms**, one or more lines: basis (`hourly`, `per_event`, `per_shift`, `daily`, `salary`, `project_fee`), amount, role it applies to (or all), extras (travel, mileage, per diem, overtime eligibility) | P0 |
+| OFR-3 | **Structured pay terms**, one or more lines: basis (`hourly`, `per_event`, `per_shift`, `daily`, `salary`, `project_fee`, `per_unit` with a unit label, `commission` as a percentage of booked or collected revenue with optional draw), amount, role it applies to (or all), extras (travel, mileage, per diem, overtime eligibility) | P0 |
 | OFR-4 | Generate the letter as PDF from the template and terms; send by email with a link to review | P0 |
 | OFR-5 | Candidate accepts or declines in the app with an **e-signature record**: consent to sign electronically, typed full name, timestamp, IP address, device/browser, and a hash of the exact document signed. The signed PDF gets a signature certificate page | P0 |
 | OFR-6 | On acceptance: create/update worker, create the agreement, add role qualifications, generate onboarding checklist | P0 |
@@ -387,6 +406,8 @@ role → agreement default line → role default.
 | PLT-4 | Notifications: in-app and email | P0 |
 | PLT-5 | SSO (SAML/OIDC) and SCIM provisioning | P2 |
 | PLT-6 | 2FA for admin roles | P1 |
+| PLT-7 | Accounts: invite links a login to a worker; password set/reset by emailed link; sessions expire (30 days); login rate limiting and temporary lockout; sign out revokes the token | P0 |
+| PLT-8 | Human confirmation for agents: agent tokens never read or write sensitive data or manage users; configured operations (e.g. approving personnel actions, sending offers) by an agent become **pending actions** a person approves or rejects | P0 |
 
 ### 6.13 Personnel actions
 
@@ -571,7 +592,7 @@ AuditLog, Notification, WebhookSubscription, ApiToken
 |---|---|---|
 | Scale | 1 org, up to ~500 workers | 30,000+ workers per tenant; many tenants |
 | Performance | Schedule views < 1 s | Same at 30k: paginated, indexed, background pay runs |
-| Security | Encrypted database file or field-level encryption; OS keychain for keys | Field-level encryption with KMS, ASVS L2, pen test |
+| Security | Encrypted database file or field-level encryption; OS keychain for keys; login rate limiting (PLT-7) | Field-level encryption with KMS, ASVS L2, pen test |
 | Backup | One-click backup / restore to a file | Managed backups, point-in-time recovery |
 | Retention | Payroll records ≥ 3 years, time cards ≥ 2 years (federal); state overrides | Same |
 | Accessibility | WCAG 2.2 AA | Same |
@@ -645,10 +666,11 @@ docs/
 | Milestone | Scope | Exit criteria |
 |---|---|---|
 | **v0.1 Foundation** | Repo, Tauri + Axum + SQLite skeleton, legal employer, locations, roles, workers, personnel actions, audit log, RBAC, MCP skeleton | Admin sets up a company and workers; an agent lists workers over MCP |
-| **v0.2 Offers & onboarding** | Offer templates, structured pay terms, PDF, e-signature record, agreement versions, onboarding checklists (W-4/G-4/W-9/I-9, new-hire report), policies & acknowledgements, document store with confidential files | An offer sent to a contractor and an employee each turn into a fully configured, onboarded worker |
-| **v0.3 Scheduling & time** | Events, shifts, assign / claim / request, drop, swap, clock in/out, timesheets, contractor work logs, federal overtime, FL/GA minimum wage, minor limits | A full week scheduled, worked and approved |
-| **v0.4 Pay & year-end** | Pay runs with explanations, export profiles + pay-entry worksheet, contractor payments, retro pay, year-end center, 1099-NEC export | A real pay period entered into the payroll provider from the export |
-| **v0.5 People management** | Feedback, goals, time off & leave, HR cases, training & certifications, offboarding, core reports, compliance dashboard, webhooks | Studio runs a month on it end to end |
+| **v0.1.1 Hardening** | Trial findings F1–F16: write concurrency, agent-token guards, worker lifecycle rules, safe partial updates, validation and error shape, pagination, personnel actions and edit forms in the web UI | No 500s under parallel writes; findings retested |
+| **v0.2 Offers & onboarding** | Rules tables (federal/FL/GA), notifications, accounts and invites, pending agent actions, bulk CSV import, offer templates, compensation agreements (incl. per-unit and commission), e-signature record, offers, onboarding checklists (W-4/G-4/W-9/I-9, new-hire report), policies & acknowledgements, document store with confidential files, worker portal, MCP tools | An offer sent to a contractor and an employee each turn into a fully configured, onboarded worker |
+| **v0.3 Scheduling & time** | Pay schedules and periods, events, shifts, assign / claim / request, drop, swap, shift board, clock in/out, timesheets, contractor work logs, federal overtime, FL/GA minimum wage, minor limits, webhooks, MCP tools | A full week scheduled, worked and approved |
+| **v0.4 Pay & year-end** | Time off & holidays, pay runs with explanations, export profiles + pay-entry worksheet, contractor payments, commission and per-unit pay, retro pay, year-end center, 1099-NEC export, worker pay and tax documents, MCP tools | A real pay period entered into the payroll provider from the export |
+| **v0.5 People management** | Feedback, goals, corrective actions, HR cases, training & certifications, offboarding, core reports, compliance dashboard, terminology, starter templates, scoped permissions, MCP tools | Studio runs a month on it end to end |
 | **v1.0 POC complete** | Local server mode for phones, backups, demo data set for a sector-module walkthrough, docs | Studio uses it locally; corporate demo given |
 | **v2 Cloud** | Postgres, multi-tenant, OAuth, hosting on AWS (or similar), more states, several legal employers, scoped permissions, SSO/SCIM, provider APIs, first sector module | First organization over 1,000 workers |
 
