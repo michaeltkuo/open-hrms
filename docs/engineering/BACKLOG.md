@@ -56,8 +56,8 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | [WP-205](work-packages/WP-205-agreements.md) | Compensation agreements (incl. per-unit, commission) | A | 200 | ✅ |
 | [WP-206](work-packages/WP-206-documents.md) | Document store, confidential files | B | 204 | ⬜ |
 | [WP-207](work-packages/WP-207-import.md) | Bulk CSV import (Patriot profile) | B | 200 | ⬜ |
-| [WP-208](work-packages/WP-208-pending-actions.md) | Pending agent actions | B | 202 | ⬜ |
-| [WP-209](work-packages/WP-209-templates.md) | Templates + merge renderer | B | 204 | ⬜ |
+| [WP-208](work-packages/WP-208-pending-actions.md) | Pending agent actions | B | 202 | ✅ |
+| [WP-209](work-packages/WP-209-templates.md) | Templates + merge renderer | B | 204 | ✅ |
 | [WP-212](work-packages/WP-212-policies.md) | Policies + acknowledgements | C | 204, 209 | ⬜ |
 | [WP-211](work-packages/WP-211-onboarding.md) | Onboarding checklists + forms | C | 201, 206 | ⬜ |
 | [WP-210](work-packages/WP-210-offers.md) | Offers end to end | D | 203–209, 211 | ⬜ |

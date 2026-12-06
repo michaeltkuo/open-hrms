@@ -21,6 +21,8 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Compensation agreements: versioned pay terms per worker with one or more pay lines (hourly, per event, per shift, daily, salary, project fee, per unit such as "$0.50 per image", or commission as a percentage of booked or collected revenue with an optional draw). Warnings for pay below minimum wage, per-event pay without overtime handling, and salary for contractors (WP-205).
 - Notifications: in-app notifications per user (`/notifications`) and an email outbox delivered every 30 seconds. `HRMS_MAIL` chooses the delivery mode: `log` (the default), `file:/dir` (writes .eml files), or an `smtp://`/`smtps://` URL. Failed emails retry up to 5 times, and admins can see and retry them (`/email-outbox`) (WP-202).
 - E-signature records: consent, typed name, timestamp, IP, browser and a SHA-256 hash of the exact document, with a printable certificate (WP-204).
+- Pending agent actions: when an AI agent approves a personnel action, the approval waits as a pending action (HTTP 202) until a person with the right permission approves or rejects it (`/pending-actions`). Approvers are notified (WP-208).
+- Document templates with merge fields (worker name, role, pay, start date, …), a W-2 offer letter and a 1099 contractor agreement to start from, and a preview (`/templates`) (WP-209).
 
 ### Security
 - Agent tokens can no longer read or write sensitive data (TIN, date of birth, bank), create tokens, or create users, even for their own worker record (WP-111).
