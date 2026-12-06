@@ -5,19 +5,25 @@ use axum::body::Bytes;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use chrono::Utc;
+use hrms_core::auth::{ActorType, Permission};
 use hrms_core::personnel_actions::{
-    ActionStatus, DecisionInput, NewPersonnelAction, PersonnelAction,
+    ActionStatus, DecisionInput, NewPersonnelAction, PersonnelAction, validate_decision,
 };
 use hrms_core::{Error, FieldError};
+use hrms_store::pending as pending_store;
 use hrms_store::personnel_actions as store;
+use hrms_store::workers;
 use serde::Deserialize;
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Auth, Json};
+use crate::pending_registry::PERSONNEL_ACTION_APPROVE;
 
 type Out<T> = ApiResult<axum::Json<T>>;
 type Created<T> = ApiResult<(StatusCode, axum::Json<T>)>;
@@ -77,17 +83,39 @@ async fn get_action(
 }
 
 /// Approve takes an optional decision note. An empty body means no note (WP-112).
+/// An agent token does not approve: the approval is queued as a pending action for a person (WP-208)
+/// and the response is 202 with that pending action.
 async fn approve_action(
     State(s): State<AppState>,
     Auth(a): Auth,
     Path(id): Path<Uuid>,
     body: Bytes,
-) -> Out<PersonnelAction> {
+) -> ApiResult<Response> {
     let input = decision_input(&body)?;
+    if a.actor_type == ActorType::Agent {
+        validate_decision(&input, false)?;
+        let action = store::get_action(&s.store, &a, id).await?;
+        let worker = workers::get_worker(&s.store, &a, action.worker_id).await?;
+        let summary = format!(
+            "Approve {} for {} effective {}",
+            action.action_type.as_str(),
+            worker.display_name(),
+            action.effective_date
+        );
+        let payload = json!({ "id": id, "decision_note": input.decision_note });
+        let pending = pending_store::create_pending(
+            &s.store,
+            &a,
+            PERSONNEL_ACTION_APPROVE,
+            &summary,
+            payload,
+            Permission::PersonnelActionsApprove,
+        )
+        .await?;
+        return Ok((StatusCode::ACCEPTED, axum::Json(pending)).into_response());
+    }
     let today = Utc::now().date_naive();
-    Ok(axum::Json(
-        store::approve_action(&s.store, &a, id, input, today).await?,
-    ))
+    Ok(axum::Json(store::approve_action(&s.store, &a, id, input, today).await?).into_response())
 }
 
 /// Parses an optional decision body: empty or whitespace means `DecisionInput::default()`.
@@ -398,5 +426,88 @@ mod tests {
 
         let (s, body) = app.get("/api/v1/personnel-actions?status=bogus").await;
         assert_eq!(s, 422, "{body}");
+    }
+
+    /// An agent's approval is queued (202) for a person, who then approves it (WP-208).
+    #[tokio::test]
+    async fn agent_approval_is_queued_for_a_person() {
+        let app = TestApp::new().await;
+        let w = candidate(&app).await;
+        let (_, h) = app
+            .post("/api/v1/personnel-actions", hire(&w, "2020-01-05"))
+            .await;
+        let (s, body) = app
+            .post(
+                &format!(
+                    "/api/v1/personnel-actions/{}/approve",
+                    h["id"].as_str().unwrap()
+                ),
+                json!({}),
+            )
+            .await;
+        assert_eq!(s, 200, "{body}");
+        let (_, r) = app
+            .post("/api/v1/personnel-actions", role_change(&w, "2099-01-01"))
+            .await;
+        let personnel_id = r["id"].as_str().unwrap().to_string();
+
+        // An HR admin to be told, and an agent token that acts with HR admin rights.
+        let hr = app.token_for(&["hr_admin"]).await;
+        let email = format!("{}@test.dev", hrms_core::ids::new_id());
+        let (s, u) = app
+            .post(
+                "/api/v1/users",
+                json!({ "email": email, "display_name": "Bot", "roles": ["hr_admin"] }),
+            )
+            .await;
+        assert_eq!(s, 201, "{u}");
+        let (s, t) = app
+            .post(
+                "/api/v1/tokens",
+                json!({ "user_id": u["id"], "name": "bot", "actor_type": "agent" }),
+            )
+            .await;
+        assert_eq!(s, 201, "{t}");
+        let bot = t["token"].as_str().unwrap().to_string();
+
+        let (s, pending) = app
+            .post_as(
+                &format!("/api/v1/personnel-actions/{personnel_id}/approve"),
+                &bot,
+                json!({}),
+            )
+            .await;
+        assert_eq!(s, 202, "{pending}");
+        assert_eq!(pending["status"], "pending");
+        assert_eq!(pending["kind"], "personnel_action.approve");
+        let pending_id = pending["id"].as_str().unwrap().to_string();
+
+        let (_, action) = app
+            .get(&format!("/api/v1/personnel-actions/{personnel_id}"))
+            .await;
+        assert_eq!(action["status"], "pending");
+
+        let (s, notes) = app.get_as("/api/v1/notifications", &hr).await;
+        assert_eq!(s, 200, "{notes}");
+        assert!(
+            notes
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["kind"] == "pending_action"),
+            "{notes}"
+        );
+
+        let (s, body) = app
+            .post(
+                &format!("/api/v1/pending-actions/{pending_id}/approve"),
+                json!({}),
+            )
+            .await;
+        assert_eq!(s, 200, "{body}");
+        let (_, action) = app
+            .get(&format!("/api/v1/personnel-actions/{personnel_id}"))
+            .await;
+        assert_eq!(action["status"], "approved");
     }
 }
