@@ -13,6 +13,9 @@ Each entry names the work package (WP) that delivered it; specs are in
 ### Added
 - **v0.1 trial findings** (`docs/engineering/findings/2026-12-v0.1-trial.md`) and a v0.1.1 hardening section in the backlog (WP-110 to WP-116).
 
+### Changed
+- Dependencies: argon2 0.6 (password hashing) and chacha20poly1305 0.11 (field encryption). Existing password hashes and encrypted fields still work; tests now check data written by v0.1.0.
+
 ### Fixed
 - CI: the changelog check now re-runs when a PR is labeled or unlabeled and reads labels live, so adding `skip-changelog` (and re-running) clears it. The `dependencies` and `skip-changelog` labels Dependabot applies now exist in the repository.
 
