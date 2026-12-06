@@ -154,14 +154,19 @@ mod tests {
             "would create a cycle"
         );
 
-        // Deactivating a parent with an active child: 409.
+        // Deactivating a parent with an active child: 422 on active.
         let (status, body) = app
             .patch(
                 &format!("/api/v1/departments/{}", root["id"].as_str().unwrap()),
                 json!({ "active": false }),
             )
             .await;
-        assert_eq!(status, 409, "{body}");
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "active");
+        assert_eq!(
+            body["error"]["fields"][0]["message"],
+            "has active sub-departments"
+        );
 
         // Default list hides inactive departments; include_inactive shows them.
         let (status, body) = app
@@ -192,6 +197,51 @@ mod tests {
             .await;
         assert_eq!(status, 404, "{body}");
         assert_eq!(body["error"]["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn null_clears_and_inactive_parent_is_422() {
+        let app = TestApp::new().await;
+        let (status, root) = app
+            .post(
+                "/api/v1/departments",
+                json!({ "name": "Ops", "code": "OPS" }),
+            )
+            .await;
+        assert_eq!(status, 201, "{root}");
+        let root_path = format!("/api/v1/departments/{}", root["id"].as_str().unwrap());
+        let (status, child) = app
+            .post(
+                "/api/v1/departments",
+                json!({ "name": "Field", "code": "FLD", "parent_id": root["id"] }),
+            )
+            .await;
+        assert_eq!(status, 201, "{child}");
+        let child_path = format!("/api/v1/departments/{}", child["id"].as_str().unwrap());
+
+        // null clears the code and the parent.
+        let (status, body) = app
+            .patch(&child_path, json!({ "code": null, "parent_id": null }))
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body["code"].is_null());
+        assert!(body["parent_id"].is_null());
+
+        // Put the child back under the root, then deactivate the child first.
+        let (status, body) = app
+            .patch(&child_path, json!({ "parent_id": root["id"] }))
+            .await;
+        assert_eq!(status, 200, "{body}");
+        let (status, body) = app.patch(&child_path, json!({ "active": false })).await;
+        assert_eq!(status, 200, "{body}");
+        let (status, body) = app.patch(&root_path, json!({ "active": false })).await;
+        assert_eq!(status, 200, "{body}");
+
+        // An active department under the inactive parent: 422 on parent_id.
+        let (status, body) = app.patch(&child_path, json!({ "active": true })).await;
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "parent_id");
+        assert_eq!(body["error"]["fields"][0]["message"], "parent is inactive");
     }
 
     #[tokio::test]

@@ -66,16 +66,24 @@ where
     Ok(row.map(Into::into))
 }
 
-/// The parent must exist in the same organization.
+/// The parent must exist in the same organization. Returns the parent.
 async fn require_parent(
     conn: &mut sqlx::sqlite::SqliteConnection,
     org: Uuid,
     parent_id: Uuid,
-) -> Result<()> {
+) -> Result<Department> {
     fetch(&mut *conn, org, parent_id)
         .await?
-        .map(|_| ())
         .ok_or_else(|| field_error("parent_id", "does not exist"))
+}
+
+/// An active department may only sit under an active parent (WP-113).
+fn check_parent_active(parent: &Department) -> Result<()> {
+    if parent.active {
+        Ok(())
+    } else {
+        Err(field_error("parent_id", "parent is inactive"))
+    }
 }
 
 /// True when another department under the same parent already has this name (case-insensitive).
@@ -153,7 +161,8 @@ pub async fn create_department(
     };
     let mut tx = store.begin().await?;
     if let Some(parent_id) = d.parent_id {
-        require_parent(&mut tx, d.organization_id, parent_id).await?;
+        let parent = require_parent(&mut tx, d.organization_id, parent_id).await?;
+        check_parent_active(&parent)?;
     }
     if sibling_name_taken(&mut tx, d.organization_id, d.parent_id, &d.name, None).await? {
         return Err(Error::Conflict(
@@ -232,6 +241,7 @@ pub async fn update_department(
         after.name = name.trim().to_string();
     }
     if let Some(code) = input.code {
+        // `null` clears the code (WP-113).
         after.code = code;
     }
     if let Some(parent_id) = input.parent_id {
@@ -247,10 +257,16 @@ pub async fn update_department(
             return Err(field_error("parent_id", "would create a cycle"));
         }
     }
+    // Becoming active, or moving, under an inactive parent is rejected (WP-113).
+    if after.active
+        && (after.active != before.active || after.parent_id != before.parent_id)
+        && let Some(parent_id) = after.parent_id
+    {
+        let parent = require_parent(&mut tx, org, parent_id).await?;
+        check_parent_active(&parent)?;
+    }
     if input.active == Some(false) && active_child_count(&mut tx, org, id).await? > 0 {
-        return Err(Error::Conflict(
-            "department has active sub-departments; deactivate them first".into(),
-        ));
+        return Err(field_error("active", "has active sub-departments"));
     }
     if (after.name != before.name || after.parent_id != before.parent_id)
         && sibling_name_taken(&mut tx, org, after.parent_id, &after.name, Some(id)).await?
@@ -549,10 +565,14 @@ mod tests {
             active: Some(false),
             ..Default::default()
         };
-        assert!(matches!(
-            update_department(&store, &owner, root.id, deactivate()).await,
-            Err(Error::Conflict(_))
-        ));
+        assert_eq!(
+            fields(
+                update_department(&store, &owner, root.id, deactivate())
+                    .await
+                    .unwrap_err()
+            ),
+            ["active"]
+        );
         update_department(&store, &owner, child.id, deactivate())
             .await
             .unwrap();
@@ -572,6 +592,96 @@ mod tests {
             list_departments(&store, &owner, true).await.unwrap().len(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn null_clears_code_and_parent() {
+        let (store, owner) = setup().await;
+        let root = create_department(
+            &store,
+            &owner,
+            NewDepartment {
+                name: "Root".into(),
+                code: Some("ROOT".into()),
+                parent_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let child = create_department(&store, &owner, new("Child", Some(root.id)))
+            .await
+            .unwrap();
+        let cleared = update_department(
+            &store,
+            &owner,
+            child.id,
+            UpdateDepartment {
+                code: Some(None),
+                parent_id: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(cleared.code, None);
+        assert_eq!(cleared.parent_id, None);
+        // Absent leaves the root's code alone.
+        let root = update_department(&store, &owner, root.id, UpdateDepartment::default())
+            .await
+            .unwrap();
+        assert_eq!(root.code.as_deref(), Some("ROOT"));
+    }
+
+    #[tokio::test]
+    async fn active_department_cannot_sit_under_inactive_parent() {
+        let (store, owner) = setup().await;
+        let root = create_department(&store, &owner, new("Root", None))
+            .await
+            .unwrap();
+        let child = create_department(&store, &owner, new("Child", Some(root.id)))
+            .await
+            .unwrap();
+        let set_active = |active: bool| UpdateDepartment {
+            active: Some(active),
+            ..Default::default()
+        };
+        // Deactivate the child, then the parent, which has no active children left.
+        update_department(&store, &owner, child.id, set_active(false))
+            .await
+            .unwrap();
+        update_department(&store, &owner, root.id, set_active(false))
+            .await
+            .unwrap();
+        // Reactivating under the inactive parent is rejected.
+        assert_eq!(
+            fields(
+                update_department(&store, &owner, child.id, set_active(true))
+                    .await
+                    .unwrap_err()
+            ),
+            ["parent_id"]
+        );
+        // Creating an active department under it is rejected too.
+        assert_eq!(
+            fields(
+                create_department(&store, &owner, new("Late", Some(root.id)))
+                    .await
+                    .unwrap_err()
+            ),
+            ["parent_id"]
+        );
+        // Renaming an inactive department under an inactive parent is allowed: only activating or moving is checked.
+        update_department(
+            &store,
+            &owner,
+            child.id,
+            UpdateDepartment {
+                name: Some("Child Renamed".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
