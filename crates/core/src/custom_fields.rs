@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::Result;
+use crate::serde_util::{trimmed_double_opt, trimmed_opt};
 use crate::validate::Validator;
 
 /// Maximum length of a field label, in characters.
@@ -117,8 +118,51 @@ pub struct CustomFieldDef {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Field names of the built-in worker record (`Worker` and its sensitive data). A custom field
+/// key may not reuse one of these.
+const WORKER_BUILTIN_FIELDS: &[&str] = &[
+    "id",
+    "organization_id",
+    "legal_first_name",
+    "legal_middle_name",
+    "legal_last_name",
+    "preferred_name",
+    "email",
+    "phone",
+    "address",
+    "custom_fields",
+    "worker_type",
+    "status",
+    "legal_employer_id",
+    "home_location_id",
+    "department_id",
+    "manager_id",
+    "flsa_status",
+    "contractor_entity",
+    "business_name",
+    "start_date",
+    "end_date",
+    "tin_last4",
+    "created_at",
+    "updated_at",
+    "tin",
+    "tin_type",
+    "date_of_birth",
+    "bank_routing",
+    "bank_account",
+];
+
+/// True when `key` is the name of a built-in field of `entity`.
+pub fn is_builtin_key(entity: CustomEntity, key: &str) -> bool {
+    match entity {
+        CustomEntity::Worker => WORKER_BUILTIN_FIELDS.contains(&key),
+        CustomEntity::Event | CustomEntity::Shift | CustomEntity::Agreement => false,
+    }
+}
+
 /// Input for creating a custom field definition.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewCustomFieldDef {
     pub entity: CustomEntity,
     pub key: String,
@@ -128,6 +172,7 @@ pub struct NewCustomFieldDef {
     pub options: Option<Vec<String>>,
     /// Defaults to `false`.
     pub required: Option<bool>,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub help_text: Option<String>,
     /// Defaults to max + 1 within the entity.
     pub position: Option<i64>,
@@ -136,12 +181,14 @@ pub struct NewCustomFieldDef {
 /// Input for changing a custom field definition. `key` and `field_type` are not
 /// accepted here; the API rejects them.
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateCustomFieldDef {
     pub label: Option<String>,
     /// Select only. May add options but not remove any (stored values may use them).
     pub options: Option<Vec<String>>,
     pub required: Option<bool>,
     /// `Some(None)` clears the help text.
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
     pub help_text: Option<Option<String>>,
     pub position: Option<i64>,
     pub active: Option<bool>,
@@ -183,6 +230,11 @@ pub fn validate_new_custom_field(input: &NewCustomFieldDef) -> Result<()> {
         "key",
         "must be 1-40 characters: a-z, 0-9 or _, starting with a letter",
     );
+    v.check(
+        !is_builtin_key(input.entity, &input.key),
+        "key",
+        "is a built-in field",
+    );
     v.required("label", &input.label, MAX_LABEL);
     match (input.field_type, &input.options) {
         (FieldType::Select, None) => v.error("options", "is required for select fields"),
@@ -192,6 +244,9 @@ pub fn validate_new_custom_field(input: &NewCustomFieldDef) -> Result<()> {
     }
     if let Some(h) = &input.help_text {
         v.optional("help_text", Some(h.trim()), MAX_HELP_TEXT);
+    }
+    if let Some(p) = input.position {
+        v.check(p >= 0, "position", "must be 0 or more");
     }
     v.finish()
 }
@@ -215,6 +270,9 @@ pub fn validate_update_custom_field(
     if let Some(Some(h)) = &input.help_text {
         v.optional("help_text", Some(h.trim()), MAX_HELP_TEXT);
     }
+    if let Some(p) = input.position {
+        v.check(p >= 0, "position", "must be 0 or more");
+    }
     v.finish()
 }
 
@@ -222,6 +280,9 @@ pub fn validate_update_custom_field(
 fn check_value(v: &mut Validator, field: &str, def: &CustomFieldDef, value: &Value) {
     match def.field_type {
         FieldType::Text => match value.as_str() {
+            Some(s) if s.chars().any(char::is_control) => {
+                v.error(field, "contains control characters");
+            }
             Some(s) if s.chars().count() <= MAX_TEXT_VALUE => {}
             Some(_) => v.error(
                 field,
@@ -231,10 +292,14 @@ fn check_value(v: &mut Validator, field: &str, def: &CustomFieldDef, value: &Val
         },
         FieldType::Number => v.check(value.is_number(), field, "must be a number"),
         FieldType::Date => {
-            let ok = value
+            let parsed = value
                 .as_str()
-                .is_some_and(|s| s.len() == 10 && NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok());
-            v.check(ok, field, "must be a date like 2026-01-31");
+                .filter(|s| s.len() == 10)
+                .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+            match parsed {
+                Some(d) => v.date(field, d),
+                None => v.error(field, "must be a date like 2026-01-31"),
+            }
         }
         FieldType::Select => {
             let ok = value
@@ -242,12 +307,10 @@ fn check_value(v: &mut Validator, field: &str, def: &CustomFieldDef, value: &Val
                 .is_some_and(|s| def.options.iter().any(|o| o == s));
             v.check(ok, field, "must be one of the listed options");
         }
-        FieldType::Link => {
-            let ok = value
-                .as_str()
-                .is_some_and(|s| s.starts_with("http://") || s.starts_with("https://"));
-            v.check(ok, field, "must be an http or https URL");
-        }
+        FieldType::Link => match value.as_str() {
+            Some(s) => v.url(field, s),
+            None => v.error(field, "must be an http or https URL"),
+        },
         FieldType::Boolean => v.check(value.is_boolean(), field, "must be true or false"),
     }
 }
@@ -332,6 +395,127 @@ pub fn merge_values(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod input_rules_tests {
+    use super::*;
+    use crate::Error;
+    use chrono::Utc;
+    use serde_json::{Value, json};
+
+    fn def(key: &str, field_type: FieldType) -> CustomFieldDef {
+        CustomFieldDef {
+            id: Uuid::nil(),
+            organization_id: Uuid::nil(),
+            entity: CustomEntity::Worker,
+            key: key.into(),
+            label: key.into(),
+            field_type,
+            options: Vec::new(),
+            required: false,
+            help_text: None,
+            position: 0,
+            active: true,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    /// True when one custom value of the given type passes validation.
+    fn value_ok(field_type: FieldType, value: Value) -> bool {
+        let values = json!({ "f": value }).as_object().unwrap().clone();
+        validate_values(&[def("f", field_type)], &values).is_ok()
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let mut v = json!({"entity": "worker", "key": "nickname", "label": "Nickname", "field_type": "text"});
+        assert!(serde_json::from_value::<NewCustomFieldDef>(v.clone()).is_ok());
+        v["salary"] = json!(1);
+        assert!(serde_json::from_value::<NewCustomFieldDef>(v).is_err());
+        assert!(serde_json::from_value::<UpdateCustomFieldDef>(json!({"label": "x"})).is_ok());
+        assert!(serde_json::from_value::<UpdateCustomFieldDef>(json!({"key": "other"})).is_err());
+    }
+
+    #[test]
+    fn help_text_is_trimmed_and_null_clears_it() {
+        let blank: NewCustomFieldDef = serde_json::from_value(json!({
+            "entity": "worker", "key": "nickname", "label": "Nickname",
+            "field_type": "text", "help_text": "   "
+        }))
+        .unwrap();
+        assert_eq!(blank.help_text, None);
+
+        let set: UpdateCustomFieldDef =
+            serde_json::from_value(json!({"help_text": " Shown to HR "})).unwrap();
+        assert_eq!(set.help_text, Some(Some("Shown to HR".into())));
+        let clear: UpdateCustomFieldDef =
+            serde_json::from_value(json!({"help_text": null})).unwrap();
+        assert_eq!(clear.help_text, Some(None));
+    }
+
+    #[test]
+    fn built_in_worker_fields_cannot_be_custom_keys() {
+        assert!(is_builtin_key(CustomEntity::Worker, "email"));
+        assert!(is_builtin_key(CustomEntity::Worker, "bank_account"));
+        assert!(!is_builtin_key(CustomEntity::Worker, "nickname"));
+        assert!(!is_builtin_key(CustomEntity::Event, "email"));
+
+        let input = NewCustomFieldDef {
+            entity: CustomEntity::Worker,
+            key: "email".into(),
+            label: "Email".into(),
+            field_type: FieldType::Text,
+            options: None,
+            required: None,
+            help_text: None,
+            position: None,
+        };
+        let Err(Error::Validation(errs)) = validate_new_custom_field(&input) else {
+            panic!("expected validation error")
+        };
+        assert_eq!(errs.len(), 1);
+        assert_eq!(errs[0].field, "key");
+        assert_eq!(errs[0].message, "is a built-in field");
+    }
+
+    #[test]
+    fn position_must_not_be_negative() {
+        let input: NewCustomFieldDef = serde_json::from_value(json!({
+            "entity": "worker", "key": "nickname", "label": "Nickname",
+            "field_type": "text", "position": -1
+        }))
+        .unwrap();
+        let Err(Error::Validation(errs)) = validate_new_custom_field(&input) else {
+            panic!("expected validation error")
+        };
+        assert_eq!(errs[0].field, "position");
+
+        let upd: UpdateCustomFieldDef = serde_json::from_value(json!({"position": -1})).unwrap();
+        assert!(validate_update_custom_field(&upd, FieldType::Text).is_err());
+    }
+
+    #[test]
+    fn link_values_use_the_url_rules() {
+        assert!(value_ok(FieldType::Link, json!("https://localhost:8080/x")));
+        assert!(value_ok(FieldType::Link, json!("https://example.com")));
+        assert!(!value_ok(FieldType::Link, json!("https://nodot")));
+        assert!(!value_ok(FieldType::Link, json!("https://")));
+    }
+
+    #[test]
+    fn date_values_must_be_between_1900_and_2100() {
+        assert!(value_ok(FieldType::Date, json!("1900-01-01")));
+        assert!(!value_ok(FieldType::Date, json!("1899-12-31")));
+        assert!(!value_ok(FieldType::Date, json!("2101-01-01")));
+    }
+
+    #[test]
+    fn text_values_reject_control_characters() {
+        assert!(value_ok(FieldType::Text, json!("plain text")));
+        assert!(!value_ok(FieldType::Text, json!("bad\u{0}value")));
+    }
 }
 
 #[cfg(test)]

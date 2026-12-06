@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::Result;
-use crate::serde_util::double_option;
+use crate::serde_util::{trimmed_double_opt, trimmed_opt};
 use crate::validate::{Validator, is_us_state};
 
 /// A legal entity that employs people (has its own EIN).
@@ -25,8 +25,10 @@ pub struct LegalEmployer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct Address {
     pub line1: String,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub line2: Option<String>,
     pub city: String,
     /// Two-letter state code, e.g. "FL".
@@ -35,16 +37,19 @@ pub struct Address {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewLegalEmployer {
     pub name: String,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub ein: Option<String>,
     pub address: Address,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateLegalEmployer {
     pub name: Option<String>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
     pub ein: Option<Option<String>>,
     pub address: Option<Address>,
     pub active: Option<bool>,
@@ -66,6 +71,7 @@ pub struct WorkLocation {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewWorkLocation {
     pub legal_employer_id: Uuid,
     pub name: String,
@@ -74,6 +80,7 @@ pub struct NewWorkLocation {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateWorkLocation {
     pub name: Option<String>,
     pub address: Option<Address>,
@@ -183,6 +190,60 @@ pub fn validate_update_work_location(input: &UpdateWorkLocation) -> Result<()> {
         );
     }
     v.finish()
+}
+
+#[cfg(test)]
+mod input_rules_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    const EMPLOYER_ID: &str = "00000000-0000-0000-0000-000000000001";
+
+    fn address_json() -> Value {
+        json!({"line1": "1 Main St", "city": "Orlando", "state": "FL", "postal_code": "32801"})
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let mut employer = json!({"name": "Studio LLC", "address": address_json()});
+        assert!(serde_json::from_value::<NewLegalEmployer>(employer.clone()).is_ok());
+        employer["salary"] = json!(1);
+        assert!(serde_json::from_value::<NewLegalEmployer>(employer).is_err());
+        assert!(serde_json::from_value::<UpdateLegalEmployer>(json!({"active": true})).is_ok());
+        assert!(serde_json::from_value::<UpdateLegalEmployer>(json!({"salary": 1})).is_err());
+
+        let mut location = json!({
+            "legal_employer_id": EMPLOYER_ID,
+            "name": "HQ",
+            "address": address_json(),
+            "time_zone": "America/New_York"
+        });
+        assert!(serde_json::from_value::<NewWorkLocation>(location.clone()).is_ok());
+        location["salary"] = json!(1);
+        assert!(serde_json::from_value::<NewWorkLocation>(location).is_err());
+        assert!(serde_json::from_value::<UpdateWorkLocation>(json!({"salary": 1})).is_err());
+
+        let mut address = address_json();
+        address["extra"] = json!(1);
+        assert!(serde_json::from_value::<Address>(address).is_err());
+    }
+
+    #[test]
+    fn optional_text_is_trimmed_and_blank_becomes_none() {
+        let mut address = address_json();
+        address["line2"] = json!("   ");
+        let e: NewLegalEmployer = serde_json::from_value(json!({
+            "name": "Studio LLC",
+            "ein": "  12-3456789 ",
+            "address": address
+        }))
+        .unwrap();
+        assert_eq!(e.ein.as_deref(), Some("12-3456789"));
+        assert_eq!(e.address.line2, None);
+
+        let clear: UpdateLegalEmployer = serde_json::from_value(json!({"ein": "  "})).unwrap();
+        assert_eq!(clear.ein, Some(None));
+    }
 }
 
 #[cfg(test)]

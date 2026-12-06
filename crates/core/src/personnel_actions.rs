@@ -6,6 +6,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::serde_util::trimmed_opt;
 use crate::validate::Validator;
 use crate::workers::{EmploymentChange, WorkerStatus};
 use crate::{Error, Result};
@@ -134,11 +135,13 @@ pub struct PersonnelAction {
 
 /// Input for `request_action`.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewPersonnelAction {
     pub worker_id: Uuid,
     pub action_type: ActionType,
     pub effective_date: NaiveDate,
     pub reason_code: String,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub notes: Option<String>,
     #[serde(default)]
     pub change: EmploymentChange,
@@ -146,7 +149,9 @@ pub struct NewPersonnelAction {
 
 /// Input for `approve_action`, `reject_action`. Rejection requires `decision_note`.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DecisionInput {
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub decision_note: Option<String>,
 }
 
@@ -267,9 +272,16 @@ pub fn check_precondition(t: ActionType, current: WorkerStatus) -> Result<()> {
 /// Type-specific rules (see WP-104). Lists every failing field.
 pub fn validate_new_action(input: &NewPersonnelAction) -> Result<()> {
     let mut v = Validator::new();
+    v.date("effective_date", input.effective_date);
     v.required("reason_code", &input.reason_code, 50);
     v.optional("notes", input.notes.as_deref(), 4000);
     let c = &input.change;
+    if let Some(Some(d)) = c.start_date {
+        v.date("change.start_date", d);
+    }
+    if let Some(Some(d)) = c.end_date {
+        v.date("change.end_date", d);
+    }
     let allowed = allowed_change_fields(input.action_type);
     for field in set_fields(c) {
         if !allowed.contains(&field) {
@@ -365,6 +377,68 @@ pub fn validate_decision(input: &DecisionInput, require_note: bool) -> Result<()
 /// True when an approved action takes effect on or before `today`.
 pub fn is_due(effective_date: NaiveDate, today: NaiveDate) -> bool {
     effective_date <= today
+}
+
+#[cfg(test)]
+mod input_rules_tests {
+    use super::*;
+    use crate::Error;
+    use serde_json::json;
+
+    const WORKER_ID: &str = "00000000-0000-0000-0000-000000000001";
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let mut v = json!({
+            "worker_id": WORKER_ID,
+            "action_type": "manager_change",
+            "effective_date": "2026-03-01",
+            "reason_code": "merit"
+        });
+        assert!(serde_json::from_value::<NewPersonnelAction>(v.clone()).is_ok());
+        v["approved_by"] = json!(WORKER_ID);
+        assert!(serde_json::from_value::<NewPersonnelAction>(v).is_err());
+        assert!(serde_json::from_value::<DecisionInput>(json!({"decision_note": "ok"})).is_ok());
+        assert!(serde_json::from_value::<DecisionInput>(json!({"approve": true})).is_err());
+    }
+
+    #[test]
+    fn effective_date_and_change_dates_are_bounded() {
+        let too_early = NaiveDate::from_ymd_opt(1899, 12, 31).unwrap();
+        let too_late = NaiveDate::from_ymd_opt(2101, 1, 1).unwrap();
+        let input = NewPersonnelAction {
+            worker_id: Uuid::nil(),
+            action_type: ActionType::ManagerChange,
+            effective_date: too_early,
+            reason_code: "merit".into(),
+            notes: None,
+            change: EmploymentChange {
+                manager_id: Some(Some(Uuid::nil())),
+                start_date: Some(Some(too_late)),
+                ..Default::default()
+            },
+        };
+        let Err(Error::Validation(errs)) = validate_new_action(&input) else {
+            panic!("expected validation error")
+        };
+        let bounded = "must be between 1900 and 2100";
+        assert!(
+            errs.iter()
+                .any(|e| e.field == "effective_date" && e.message == bounded)
+        );
+        assert!(
+            errs.iter()
+                .any(|e| e.field == "change.start_date" && e.message == bounded)
+        );
+    }
+
+    #[test]
+    fn decision_note_is_trimmed_so_blank_is_missing() {
+        let blank: DecisionInput = serde_json::from_value(json!({"decision_note": "   "})).unwrap();
+        assert_eq!(blank.decision_note, None);
+        assert!(validate_decision(&blank, true).is_err());
+        assert!(validate_decision(&blank, false).is_ok());
+    }
 }
 
 #[cfg(test)]
