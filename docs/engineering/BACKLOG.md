@@ -51,15 +51,15 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | WP-200 | Scaffold: Rust + web routes/nav/stub pages, public routes outside sign-in | 0 | v0.1.1 | ✅ |
 | [WP-201](work-packages/WP-201-rules.md) | Rules tables: federal, FL, GA | A | 200 | ✅ |
 | [WP-202](work-packages/WP-202-notifications.md) | Notifications + email delivery | A | 200 | ✅ |
-| [WP-203](work-packages/WP-203-accounts.md) | Accounts: invites, reset, sessions, rate limit, logout | A | 200, 114b | ⬜ |
+| [WP-203](work-packages/WP-203-accounts.md) | Accounts: invites, reset, sessions, rate limit, logout | A | 200, 114b | ✅ |
 | [WP-204](work-packages/WP-204-signatures.md) | E-signature records | A | 200 | ✅ |
 | [WP-205](work-packages/WP-205-agreements.md) | Compensation agreements (incl. per-unit, commission) | A | 200 | ✅ |
 | [WP-206](work-packages/WP-206-documents.md) | Document store, confidential files | B | 204 | ✅ |
 | [WP-207](work-packages/WP-207-import.md) | Bulk CSV import (Patriot profile) | B | 200 | ✅ |
 | [WP-208](work-packages/WP-208-pending-actions.md) | Pending agent actions | B | 202 | ✅ |
 | [WP-209](work-packages/WP-209-templates.md) | Templates + merge renderer | B | 204 | ✅ |
-| [WP-212](work-packages/WP-212-policies.md) | Policies + acknowledgements | C | 204, 209 | ⬜ |
-| [WP-211](work-packages/WP-211-onboarding.md) | Onboarding checklists + forms | C | 201, 206 | ⬜ |
+| [WP-212](work-packages/WP-212-policies.md) | Policies + acknowledgements | C | 204, 209 | ✅ |
+| [WP-211](work-packages/WP-211-onboarding.md) | Onboarding checklists + forms | C | 201, 206 | ✅ |
 | [WP-210](work-packages/WP-210-offers.md) | Offers end to end | D | 203–209, 211 | ⬜ |
 | [WP-213](work-packages/WP-213-mcp-v02.md) | MCP tools for v0.2 | E | 210–212 | ⬜ |
 | [WP-214](work-packages/WP-214-web-admin-v02.md) | Web: notifications, users, pending, import, documents, agreements | E | 202–208 | ⬜ |
@@ -87,10 +87,10 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-303](work-packages/WP-303-shift-board.md) | Shift board: claim, request, drop, swap, contractor gig offers | 302 | ⬜ |
 | [WP-304](work-packages/WP-304-conflicts.md) | Conflict + minor-worker checks | 302 | ⬜ |
 | [WP-305](work-packages/WP-305-time-entries.md) | Time clock + entries | — | ✅ |
-| [WP-306](work-packages/WP-306-timesheets.md) | Timesheets per pay period | 301, 305 | ⬜ |
+| [WP-306](work-packages/WP-306-timesheets.md) | Timesheets per pay period | 301, 305 | ✅ |
 | [WP-307](work-packages/WP-307-overtime.md) | Overtime + regular-rate engine (pure) | — | ✅ |
 | [WP-308](work-packages/WP-308-work-logs.md) | Contractor work logs | — | ✅ |
-| [WP-309](work-packages/WP-309-webhooks.md) | Webhooks: subscriptions + signed delivery | 300 | ⬜ |
+| [WP-309](work-packages/WP-309-webhooks.md) | Webhooks: subscriptions + signed delivery | 300 | ✅ |
 | [WP-310](work-packages/WP-310-mcp-v03.md) | MCP tools v0.3 | 301–309 | ⬜ |
 | [WP-311](work-packages/WP-311-schedule.md) | Web: scheduling + shift board | 302–304 | ⬜ |
 | [WP-312](work-packages/WP-312-time.md) | Web: time, timesheets, work logs, pay schedules, webhooks | 301, 305–309 | ⬜ |
@@ -101,8 +101,8 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | WP | Title | Depends on | Status |
 |---|---|---|---|
 | [WP-401](work-packages/WP-401-time-off.md) | Time off: types, policies, holidays, balances, accrual | — | ✅ |
-| [WP-402](work-packages/WP-402-time-off-requests.md) | Time-off requests + approvals | 401 | ⬜ |
-| [WP-403](work-packages/WP-403-pay-calc.md) | Pay calculation engine (pure) | 307 | ⬜ |
+| [WP-402](work-packages/WP-402-time-off-requests.md) | Time-off requests + approvals | 401 | ✅ |
+| [WP-403](work-packages/WP-403-pay-calc.md) | Pay calculation engine (pure) | 307 | ✅ |
 | [WP-404](work-packages/WP-404-pay-runs.md) | Pay runs: build, review, lock, retro | 301, 306, 308, 403, 405 | ⬜ |
 | [WP-405](work-packages/WP-405-pay-inputs.md) | Pay inputs: commission sales, units, extras | — | ⬜ |
 | [WP-406](work-packages/WP-406-exports.md) | Export profiles + pay-entry worksheet | 404 | ⬜ |

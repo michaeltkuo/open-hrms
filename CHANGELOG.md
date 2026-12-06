@@ -25,6 +25,13 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Bulk import of workers from CSV with a dry run, per-row errors, duplicate detection, saved column mappings and a built-in profile for a Patriot employee export (unverified; check against your own file) (`/imports/workers`) (WP-207).
 - Pay schedules (weekly, biweekly, semi-monthly, monthly) and generated pay periods with pay dates (`/pay-schedules`) (WP-301).
 - Overtime engine: weekly overtime after 40 hours using the FLSA regular rate, so flat per-event pay and bonuses raise the overtime rate, with a plain-language explanation of each calculation (WP-307).
+- Accounts: email invites to set a password, "forgot password" with one-hour reset links, 30-day sign-in sessions, sign-out, expiring API tokens, and sign-in lockout after repeated failures (5 per email or 20 per address in 15 minutes) (WP-203).
+- Onboarding checklists generated per worker type and state (W-4/G-4 or W-9, I-9 sections 1 and 2 with their deadlines, direct deposit, emergency contact, policy acknowledgements, state new-hire report, E-Verify where required), with built-in forms whose answers are encrypted, reminders for overdue tasks, and a new-hire report CSV (WP-211).
+- Policies: versioned handbook policies per worker type, published to workers who acknowledge them (with an e-signature when required); acknowledgement status per policy (WP-212).
+- Timesheets per pay period: submit, approve or reject with comments, bulk approve, and daily and weekly totals with exceptions (WP-306).
+- Webhooks: subscribe a URL to events (shift published, timesheet approved, time off approved, …); deliveries are signed with HMAC-SHA256 and retried with backoff (`/webhooks`, owner only) (WP-309).
+- Time-off requests: request by day or part day, holidays skipped, balance checked, approve or deny, cancel (returns the hours), and a team calendar (WP-402).
+- Pay calculation engine: turns time, shifts, work logs, commissions, units, bonuses, reimbursements, time off and holidays into pay lines with overtime on the regular rate and minimum-wage make-up, and explains each line (WP-403).
 - Scheduling: events (a wedding, a shoot) with shifts by role and location, draft and publish, assign workers, and "my shifts" for each worker (`/events`, `/shifts`, `/me/shifts`) (WP-302).
 - Time clock: clock in and out, paid and unpaid breaks, missed-punch entries and edits that need a reason and keep their history, and flags for missed punches, long shifts and early or late clock-ins against the schedule (`/me/clock`, `/time-entries`) (WP-305).
 - Contractor work logs: contractors log work (hours or a quantity such as images edited) for approval before payment (`/work-logs`) (WP-308).

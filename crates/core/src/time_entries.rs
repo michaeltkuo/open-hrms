@@ -80,7 +80,7 @@ pub struct TimeEntry {
     pub notes: Option<String>,
     /// Local calendar date of `clock_in` in the location's time zone (or the worker's home location).
     pub work_date: NaiveDate,
-    /// Set when a timesheet is approved (WP-306). Locked entries cannot be changed.
+    /// Set when the pay run that includes it is locked (WP-404 via `timesheets::lock_in_tx`). Locked entries cannot be changed.
     pub locked: bool,
     /// Voided entries stay for history but count for nothing.
     pub voided: bool,
