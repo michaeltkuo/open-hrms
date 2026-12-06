@@ -6,7 +6,8 @@
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
+use hrms_core::accounts;
 use hrms_core::auth::{AccessRole, Actor, ActorType, Permission};
 use hrms_core::ids::new_id;
 use hrms_core::validate::{Validator, looks_like_email};
@@ -303,14 +304,26 @@ pub async fn list_users(store: &Store, actor: &Actor) -> Result<Vec<User>> {
     Ok(out)
 }
 
-/// Creates a token for `user_id`. Users may create tokens for themselves; managing
-/// other users' tokens needs `UsersManage`. Returns the plaintext token once.
+/// Creates a token that never expires. See `create_token_expiring`.
 pub async fn create_token(
     store: &Store,
     actor: &Actor,
     user_id: Uuid,
     name: &str,
     actor_type: ActorType,
+) -> Result<String> {
+    create_token_expiring(store, actor, user_id, name, actor_type, None).await
+}
+
+/// Creates a token for `user_id`, expiring at `expires_at` (`None` = never). Users may create tokens
+/// for themselves; managing other users' tokens needs `UsersManage`. Returns the plaintext token once.
+pub async fn create_token_expiring(
+    store: &Store,
+    actor: &Actor,
+    user_id: Uuid,
+    name: &str,
+    actor_type: ActorType,
+    expires_at: Option<DateTime<Utc>>,
 ) -> Result<String> {
     if actor.actor_type == ActorType::Agent {
         return Err(Error::Forbidden("agent tokens cannot create tokens".into()));
@@ -336,17 +349,18 @@ pub async fn create_token(
     let token = generate_token();
     let id = new_id();
     let mut tx = store.begin().await?;
-    sqlx::query("INSERT INTO api_tokens (id, user_id, name, token_hash, actor_type, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO api_tokens (id, user_id, name, token_hash, actor_type, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(id)
         .bind(user_id)
         .bind(name)
         .bind(hash_token(&token))
         .bind(actor_type.as_str())
         .bind(now())
+        .bind(expires_at)
         .execute(&mut *tx)
         .await
         .map_err(db_err)?;
-    let view = serde_json::json!({ "user_id": user_id, "name": name, "actor_type": actor_type });
+    let view = serde_json::json!({ "user_id": user_id, "name": name, "actor_type": actor_type, "expires_at": expires_at });
     audit::record(
         &mut tx,
         actor,
@@ -361,18 +375,53 @@ pub async fn create_token(
     Ok(token)
 }
 
-/// Resolves a bearer token to an `Actor`. Fails with `Unauthorized`.
+/// A live API token joined to its user.
+#[derive(sqlx::FromRow)]
+struct TokenRow {
+    token_id: Uuid,
+    user_id: Uuid,
+    organization_id: Uuid,
+    actor_type: String,
+    worker_id: Option<Uuid>,
+    last_used_at: Option<DateTime<Utc>>,
+    expires_at: Option<DateTime<Utc>>,
+}
+
+/// `last_used_at` is written at most once per this many seconds for each token.
+const LAST_USED_INTERVAL_SECS: i64 = 60;
+
+/// Resolves a bearer token to an `Actor`. Fails with `Unauthorized` when the token is unknown,
+/// revoked, expired, or its user is inactive.
 pub async fn authenticate(store: &Store, token: &str) -> Result<Actor> {
-    let row: Option<(Uuid, Uuid, String, Option<Uuid>)> = sqlx::query_as(
-        "SELECT u.id, u.organization_id, t.actor_type, u.worker_id
+    let row: TokenRow = sqlx::query_as(
+        "SELECT t.id AS token_id, u.id AS user_id, u.organization_id, t.actor_type, u.worker_id,
+                t.last_used_at, t.expires_at
          FROM api_tokens t JOIN users u ON u.id = t.user_id
          WHERE t.token_hash = ? AND t.revoked_at IS NULL AND u.active = 1",
     )
     .bind(hash_token(token))
     .fetch_optional(&store.pool)
     .await
-    .map_err(db_err)?;
-    let (user_id, organization_id, actor_type, worker_id) = row.ok_or(Error::Unauthorized)?;
+    .map_err(db_err)?
+    .ok_or(Error::Unauthorized)?;
+    let at = now();
+    if row.expires_at.is_some_and(|expires| expires <= at) {
+        return Err(Error::Unauthorized);
+    }
+    let stale = match row.last_used_at {
+        None => true,
+        Some(last) => (at - last).num_seconds() >= LAST_USED_INTERVAL_SECS,
+    };
+    if stale {
+        sqlx::query("UPDATE api_tokens SET last_used_at = ? WHERE id = ?")
+            .bind(at)
+            .bind(row.token_id)
+            .execute(&store.pool)
+            .await
+            .map_err(db_err)?;
+    }
+    let (user_id, organization_id, worker_id) = (row.user_id, row.organization_id, row.worker_id);
+    let actor_type = row.actor_type;
     let roles = load_roles(store, user_id).await?;
     let actor_type = if actor_type == "agent" {
         ActorType::Agent
@@ -388,15 +437,53 @@ pub async fn authenticate(store: &Store, token: &str) -> Result<Actor> {
     })
 }
 
-/// Email + password sign-in. Returns a new `user` token.
+/// Failed sign-ins for `email` in the window, counting at most `LOGIN_EMAIL_LIMIT` (newest first).
+async fn recent_email_failures(store: &Store, email: &str, cutoff: DateTime<Utc>) -> Result<usize> {
+    let rows: Vec<(DateTime<Utc>,)> =
+        sqlx::query_as("SELECT at FROM login_failures WHERE email = ? ORDER BY id DESC LIMIT ?")
+            .bind(email)
+            .bind(accounts::LOGIN_EMAIL_LIMIT as i64)
+            .fetch_all(&store.pool)
+            .await
+            .map_err(db_err)?;
+    Ok(rows.iter().filter(|(at,)| *at >= cutoff).count())
+}
+
+/// Failed sign-ins from `ip` in the window, counting at most `LOGIN_IP_LIMIT` (newest first).
+async fn recent_ip_failures(store: &Store, ip: &str, cutoff: DateTime<Utc>) -> Result<usize> {
+    let rows: Vec<(DateTime<Utc>,)> =
+        sqlx::query_as("SELECT at FROM login_failures WHERE ip = ? ORDER BY id DESC LIMIT ?")
+            .bind(ip)
+            .bind(accounts::LOGIN_IP_LIMIT as i64)
+            .fetch_all(&store.pool)
+            .await
+            .map_err(db_err)?;
+    Ok(rows.iter().filter(|(at,)| *at >= cutoff).count())
+}
+
+/// Email + password sign-in. Returns a new `user` token that expires after `SESSION_DAYS`.
 /// Emails are compared lowercase. Legacy databases may hold one email for several users,
 /// so every active match is tried and the first whose password verifies wins.
-pub async fn login(store: &Store, email: &str, password: &str) -> Result<String> {
+///
+/// Rate limit (PLT-7): when the email has `LOGIN_EMAIL_LIMIT` failures, or `ip` has `LOGIN_IP_LIMIT`,
+/// in the last `LOGIN_WINDOW_MINUTES`, this returns `TooManyRequests` without checking the password.
+/// Each failure is recorded; a success clears the email's failures.
+pub async fn login(store: &Store, email: &str, password: &str, ip: &str) -> Result<String> {
+    let email = email.trim().to_lowercase();
+    let cutoff = now() - Duration::minutes(accounts::LOGIN_WINDOW_MINUTES);
+    let by_email = recent_email_failures(store, &email, cutoff).await?;
+    let by_ip = recent_ip_failures(store, ip, cutoff).await?;
+    if accounts::login_blocked(by_email, by_ip) {
+        return Err(Error::TooManyRequests(format!(
+            "too many failed sign-in attempts; try again in {} minutes",
+            accounts::LOGIN_WINDOW_MINUTES
+        )));
+    }
     let rows: Vec<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
         "SELECT id, organization_id, password_hash FROM users
          WHERE lower(email) = ? AND active = 1 ORDER BY created_at",
     )
-    .bind(email.trim().to_lowercase())
+    .bind(&email)
     .fetch_all(&store.pool)
     .await
     .map_err(db_err)?;
@@ -419,8 +506,28 @@ pub async fn login(store: &Store, email: &str, password: &str) -> Result<String>
             roles,
             worker_id: None,
         };
-        return create_token(store, &actor, user_id, "session", ActorType::User).await;
+        sqlx::query("DELETE FROM login_failures WHERE email = ?")
+            .bind(&email)
+            .execute(&store.pool)
+            .await
+            .map_err(db_err)?;
+        return create_token_expiring(
+            store,
+            &actor,
+            user_id,
+            "session",
+            ActorType::User,
+            Some(accounts::session_expires_at(now())),
+        )
+        .await;
     }
+    sqlx::query("INSERT INTO login_failures (email, ip, at) VALUES (?, ?, ?)")
+        .bind(&email)
+        .bind(ip)
+        .bind(now())
+        .execute(&store.pool)
+        .await
+        .map_err(db_err)?;
     Err(Error::Unauthorized)
 }
 
@@ -464,13 +571,18 @@ mod tests {
         let actor = authenticate(&store, &b.token).await.unwrap();
         assert_eq!(actor.roles, vec![AccessRole::Owner]);
         assert!(
-            login(&store, "owner@example.com", "wrong password!")
+            login(&store, "owner@example.com", "wrong password!", "test-ip")
                 .await
                 .is_err()
         );
-        let t = login(&store, "owner@example.com", "correct horse battery")
-            .await
-            .unwrap();
+        let t = login(
+            &store,
+            "owner@example.com",
+            "correct horse battery",
+            "test-ip",
+        )
+        .await
+        .unwrap();
         assert_eq!(authenticate(&store, &t).await.unwrap().user_id, b.owner.id);
         assert!(matches!(
             authenticate(&store, "hrms_nope").await,
@@ -695,9 +807,14 @@ mod tests {
         )
         .await
         .unwrap();
-        let t = login(&store, "  OWNER@example.COM ", "correct horse battery")
-            .await
-            .unwrap();
+        let t = login(
+            &store,
+            "  OWNER@example.COM ",
+            "correct horse battery",
+            "test-ip",
+        )
+        .await
+        .unwrap();
         assert!(authenticate(&store, &t).await.is_ok());
     }
 
@@ -740,7 +857,7 @@ mod tests {
         .await
         .unwrap();
 
-        let t = login(&store, "shared@example.com", "second password 2")
+        let t = login(&store, "shared@example.com", "second password 2", "test-ip")
             .await
             .unwrap();
         assert_eq!(
@@ -748,7 +865,7 @@ mod tests {
             org2
         );
         assert!(matches!(
-            login(&store, "shared@example.com", "wrong password!").await,
+            login(&store, "shared@example.com", "wrong password!", "test-ip").await,
             Err(Error::Unauthorized)
         ));
     }

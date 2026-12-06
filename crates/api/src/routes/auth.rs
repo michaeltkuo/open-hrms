@@ -2,12 +2,14 @@
 use axum::Router;
 use axum::extract::State;
 use axum::routing::{get, post};
+use hrms_core::accounts;
 use hrms_core::auth::ActorType;
 use hrms_store::users::{self, NewUser, User};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::client_info::ClientInfo;
 use crate::error::ApiResult;
 use crate::extract::{Auth, Json};
 
@@ -30,12 +32,14 @@ struct TokenOut {
     token: String,
 }
 
+/// `POST /auth/login`. The client IP feeds the failed-sign-in rate limit.
 async fn login(
     State(s): State<AppState>,
+    client: ClientInfo,
     Json(i): Json<LoginInput>,
 ) -> ApiResult<axum::Json<TokenOut>> {
     Ok(axum::Json(TokenOut {
-        token: users::login(&s.store, &i.email, &i.password).await?,
+        token: users::login(&s.store, &i.email, &i.password, &client.ip).await?,
     }))
 }
 
@@ -61,11 +65,14 @@ async fn create_user(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TokenInput {
     /// Defaults to the caller.
     user_id: Option<Uuid>,
     name: String,
     actor_type: ActorType,
+    /// Optional lifetime in days, 1 to 365. Absent means the token never expires.
+    expires_in_days: Option<i64>,
 }
 
 async fn create_token(
@@ -73,12 +80,14 @@ async fn create_token(
     Auth(a): Auth,
     Json(i): Json<TokenInput>,
 ) -> ApiResult<(axum::http::StatusCode, axum::Json<TokenOut>)> {
-    let token = users::create_token(
+    let expires_at = accounts::token_expiry(i.expires_in_days, hrms_store::db::now())?;
+    let token = users::create_token_expiring(
         &s.store,
         &a,
         i.user_id.unwrap_or(a.user_id),
         &i.name,
         i.actor_type,
+        expires_at,
     )
     .await?;
     Ok((
