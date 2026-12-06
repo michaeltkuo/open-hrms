@@ -101,6 +101,30 @@ async fn deliver_mail_forever(store: Store) {
     }
 }
 
+/// Every 15 seconds: fans new events out to subscriptions, then delivers due webhook requests.
+/// Errors are logged and the loop keeps running.
+async fn deliver_webhooks_forever(store: Store) {
+    let client = match hrms_store::webhooks::delivery_client() {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!("webhook delivery disabled: {e}");
+            return;
+        }
+    };
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
+    loop {
+        tick.tick().await;
+        if let Err(e) = hrms_store::webhooks::fan_out(&store).await {
+            tracing::error!("fanning out webhook events: {e}");
+        }
+        match hrms_store::webhooks::deliver_due(&store, &client).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("attempted {n} webhook deliver(ies)"),
+            Err(e) => tracing::error!("delivering webhooks: {e}"),
+        }
+    }
+}
+
 /// Applies approved, future-dated personnel actions once at startup and then hourly.
 /// v0.1 uses the UTC date; per-location time zones come with multi-state rules.
 async fn apply_due_actions_forever(store: Store) {
@@ -181,6 +205,7 @@ async fn main() -> anyhow::Result<()> {
             let store = open_store(&cli.data_dir).await?;
             tokio::spawn(apply_due_actions_forever(store.clone()));
             tokio::spawn(deliver_mail_forever(store.clone()));
+            tokio::spawn(deliver_webhooks_forever(store.clone()));
             let mut app = hrms_api::router(hrms_api::AppState { store });
             if web_dir.join("index.html").exists() {
                 let spa = tower_http::services::ServeDir::new(&web_dir).fallback(
