@@ -37,7 +37,11 @@ In the worker form and worker page, when `worker_type` is `contractor`, label th
 "Contracting entity" (keep "Legal employer" for employees). Job roles page: under the default rate input add
 helper text "Default only; a person's pay comes from their agreement."
 
-## 4. Locations form reset
+## 4. Types
+In `lib/types.ts`: remove `status` from `NewWorker` (WorkersPage currently uses `Omit<NewWorker, "status">`; drop
+that), add `"failed"` to the personnel action status type.
+
+## 5. Locations form reset
 After a successful create on the Locations page, reset every input (copy how `EmployersPage` resets).
 
 ## Done when

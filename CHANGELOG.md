@@ -20,7 +20,15 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Agent tokens can no longer read or write sensitive data (TIN, date of birth, bank), create tokens, or create users, even for their own worker record (WP-111).
 - A user can only be linked to an existing worker in the same organization, and only one user per worker. Emails are unique across organizations, and login ignores case (WP-111).
 
+### Changed
+- New workers always start as candidates; a `hire` personnel action makes them active (WP-112).
+- Each personnel action type may only change its own fields (a pay change can't terminate someone), and actions check the worker's current status (no terminating a candidate, no rehiring an active worker) when requested, approved and applied (WP-112).
+- Approving a future-dated action runs the same checks the change will face on its date (WP-112).
+- Approved actions that haven't taken effect yet can be cancelled by an approver. An action that can no longer apply on its date ends as `failed` with the reason, instead of retrying every hour (WP-112).
+- Employees can read their own personnel action history (WP-112).
+
 ### Fixed
+- `POST /personnel-actions/{id}/approve` accepts an empty body (WP-112).
 - Parallel writes no longer fail with "database is locked" (HTTP 500). Writers now wait for each other, and a test runs 16 writers at once (WP-110).
 - `hrms init` refuses a data directory that already holds an organization (WP-111).
 - CI: the changelog check now re-runs when a PR is labeled or unlabeled and reads labels live, so adding `skip-changelog` (and re-running) clears it. The `dependencies` and `skip-changelog` labels Dependabot applies now exist in the repository.

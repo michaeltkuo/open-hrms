@@ -228,7 +228,7 @@ pub fn tools() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "create_worker",
-            description: "Create a worker record (an employee or a contractor). Employees need flsa_status and must not have contractor_entity. Contractors need contractor_entity and must not have flsa_status. Sensitive data cannot be set through this tool.",
+            description: "Create a worker record (an employee or a contractor). Employees need flsa_status and must not have contractor_entity. Contractors need contractor_entity and must not have flsa_status. New workers start as candidates; a hire personnel action makes them active. Sensitive data cannot be set through this tool.",
             schema: || {
                 object(
                     json!({
@@ -244,7 +244,6 @@ pub fn tools() -> Vec<ToolDef> {
                             "description": "Custom field values keyed by field key, as defined by list_custom_fields."
                         }),
                         "worker_type": choice(WORKER_TYPE, "employee or contractor."),
-                        "status": choice(WORKER_STATUS, "Starting status. Defaults to candidate."),
                         "legal_employer_id": uuid("Id of the legal employer that employs or engages this worker."),
                         "home_location_id": uuid("Id of the worker's home work location."),
                         "department_id": uuid("Id of the department."),
