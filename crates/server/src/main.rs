@@ -136,6 +136,13 @@ async fn main() -> anyhow::Result<()> {
             password,
         } => {
             let store = open_store(&cli.data_dir).await?;
+            if hrms_store::users::organization_count(&store).await? > 0 {
+                eprintln!(
+                    "error: {} already holds an organization; use a new --data-dir",
+                    cli.data_dir.display()
+                );
+                std::process::exit(1);
+            }
             let b = init_organization(
                 &store,
                 &org,

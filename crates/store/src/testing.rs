@@ -8,11 +8,12 @@ use crate::users::{
 
 /// Creates an organization with an owner. Use `owner(&store).await` for the actor.
 pub async fn bootstrap(store: &Store) -> Bootstrap {
+    // Emails are unique across organizations, so each bootstrap gets its own owner email.
     init_organization(
         store,
         "Test Org",
         NewUser {
-            email: "owner@test.dev".into(),
+            email: format!("owner-{}@test.dev", hrms_core::ids::new_id()),
             display_name: "Owner".into(),
             password: None,
             roles: vec![],
