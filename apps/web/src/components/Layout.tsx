@@ -9,6 +9,7 @@ const NAV: { to: string; label: string }[] = [
   { to: "/roles", label: "Job roles" },
   { to: "/departments", label: "Departments" },
   { to: "/workers", label: "Workers" },
+  { to: "/personnel-actions", label: "Personnel actions" },
   { to: "/custom-fields", label: "Custom fields" },
   { to: "/audit", label: "Audit log" },
 ];

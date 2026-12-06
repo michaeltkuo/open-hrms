@@ -1,8 +1,8 @@
-/** Job roles: kinds of work the organization offers. Pattern from EmployersPage. */
+/** Job roles: kinds of work the organization offers. Create and edit (PATCH changed fields only). Pattern from EmployersPage. */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, patch, post } from "../lib/api";
-import type { Eeo1Category, JobRole, NewJobRole, PayBasis, WorkerEligibility } from "../lib/types";
+import type { Cents, Eeo1Category, JobRole, NewJobRole, PayBasis, UpdateJobRole, WorkerEligibility } from "../lib/types";
 import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
 
 const PAY_BASES: PayBasis[] = ["hourly", "per_event", "per_shift", "daily", "salary", "project_fee"];
@@ -33,6 +33,40 @@ const emptyForm = {
   eeo1_category: "",
   flsa_exempt_eligible: false,
 };
+type Form = typeof emptyForm;
+
+/** Dollars typed in the form to cents. Blank means no rate. */
+const centsFrom = (dollars: string): Cents | null => (dollars.trim() === "" ? null : Math.round(parseFloat(dollars) * 100));
+
+/** The form state for an existing job role. */
+const formFrom = (r: JobRole): Form => ({
+  name: r.name,
+  description: r.description ?? "",
+  default_pay_basis: r.default_pay_basis,
+  default_rate: r.default_rate === null ? "" : (r.default_rate / 100).toFixed(2),
+  eligibility: r.eligibility,
+  workers_comp_code: r.workers_comp_code ?? "",
+  eeo1_category: r.eeo1_category ?? "",
+  flsa_exempt_eligible: r.flsa_exempt_eligible,
+});
+
+/** Only the fields that differ from the saved role. Cleared optional fields are sent as null. */
+function changedFields(orig: JobRole, f: Form): UpdateJobRole {
+  const body: UpdateJobRole = {};
+  if (f.name !== orig.name) body.name = f.name;
+  const description = f.description || null;
+  if (description !== orig.description) body.description = description;
+  if (f.default_pay_basis !== orig.default_pay_basis) body.default_pay_basis = f.default_pay_basis;
+  const rate = centsFrom(f.default_rate);
+  if (rate !== orig.default_rate) body.default_rate = rate;
+  if (f.eligibility !== orig.eligibility) body.eligibility = f.eligibility;
+  const comp = f.workers_comp_code || null;
+  if (comp !== orig.workers_comp_code) body.workers_comp_code = comp;
+  const eeo1 = (f.eeo1_category as Eeo1Category) || null;
+  if (eeo1 !== orig.eeo1_category) body.eeo1_category = eeo1;
+  if (f.flsa_exempt_eligible !== orig.flsa_exempt_eligible) body.flsa_exempt_eligible = f.flsa_exempt_eligible;
+  return body;
+}
 
 export function JobRolesPage() {
   const qc = useQueryClient();
@@ -41,6 +75,16 @@ export function JobRolesPage() {
     queryFn: () => get<JobRole[]>("/job-roles?include_inactive=true"),
   });
   const [form, setForm] = useState(emptyForm);
+  const [editing, setEditing] = useState<JobRole | null>(null);
+
+  const cancelEdit = () => {
+    setEditing(null);
+    setForm(emptyForm);
+  };
+  const startEdit = (r: JobRole) => {
+    setEditing(r);
+    setForm(formFrom(r));
+  };
 
   const create = useMutation({
     mutationFn: () => {
@@ -48,7 +92,7 @@ export function JobRolesPage() {
         name: form.name,
         description: form.description || null,
         default_pay_basis: form.default_pay_basis,
-        default_rate: form.default_rate.trim() === "" ? null : Math.round(parseFloat(form.default_rate) * 100),
+        default_rate: centsFrom(form.default_rate),
         eligibility: form.eligibility,
         workers_comp_code: form.workers_comp_code || null,
         eeo1_category: (form.eeo1_category as Eeo1Category) || null,
@@ -61,12 +105,23 @@ export function JobRolesPage() {
       qc.invalidateQueries({ queryKey: ["job-roles"] });
     },
   });
+  const update = useMutation({
+    mutationFn: (orig: JobRole) => {
+      const body = changedFields(orig, form);
+      return Object.keys(body).length === 0 ? Promise.resolve(orig) : patch<JobRole>(`/job-roles/${orig.id}`, body);
+    },
+    onSuccess: () => {
+      cancelEdit();
+      qc.invalidateQueries({ queryKey: ["job-roles"] });
+    },
+  });
   const toggle = useMutation({
     mutationFn: (r: JobRole) => patch(`/job-roles/${r.id}`, { active: !r.active }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["job-roles"] }),
   });
 
-  const err = create.error instanceof ApiError ? create.error : null;
+  const failure = editing ? update.error : create.error;
+  const err = failure instanceof ApiError ? failure : null;
 
   return (
     <>
@@ -81,12 +136,27 @@ export function JobRolesPage() {
           { header: "Default rate", cell: (r) => (r.default_rate === null ? "—" : `$${(r.default_rate / 100).toFixed(2)}`) },
           { header: "Eligibility", cell: (r) => words(r.eligibility) },
           { header: "Status", cell: (r) => (r.active ? "Active" : "Inactive") },
-          { header: "", cell: (r) => <button className="link" onClick={() => toggle.mutate(r)}>{r.active ? "Deactivate" : "Activate"}</button> },
+          {
+            header: "",
+            cell: (r) => (
+              <>
+                <button className="link" onClick={() => startEdit(r)}>Edit</button>{" "}
+                <button className="link" onClick={() => toggle.mutate(r)}>{r.active ? "Deactivate" : "Activate"}</button>
+              </>
+            ),
+          },
         ]}
       />
 
-      <form className="card form" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
-        <h2>Add job role</h2>
+      <form
+        className="card form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (editing) update.mutate(editing);
+          else create.mutate();
+        }}
+      >
+        <h2>{editing ? `Edit ${editing.name}` : "Add job role"}</h2>
         {err && !err.fields.length && <ErrorBanner error={err} />}
         <Field label="Name" error={err?.field("name")}>
           <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -102,6 +172,7 @@ export function JobRolesPage() {
           </Field>
           <Field label="Default rate in dollars (optional)" error={err?.field("default_rate")}>
             <input type="number" min="0" step="0.01" value={form.default_rate} onChange={(e) => setForm({ ...form, default_rate: e.target.value })} />
+            <small className="muted">Default only; a person's pay comes from their agreement.</small>
           </Field>
         </div>
         <div className="row">
@@ -123,7 +194,10 @@ export function JobRolesPage() {
         <Field label="FLSA exempt eligible (salaried roles only)" error={err?.field("flsa_exempt_eligible")}>
           <input type="checkbox" checked={form.flsa_exempt_eligible} onChange={(e) => setForm({ ...form, flsa_exempt_eligible: e.target.checked })} />
         </Field>
-        <button type="submit" disabled={create.isPending}>Add job role</button>
+        <button type="submit" disabled={create.isPending || update.isPending}>
+          {editing ? "Save changes" : "Add job role"}
+        </button>
+        {editing && <button type="button" className="link" onClick={cancelEdit}>Cancel</button>}
       </form>
     </>
   );
