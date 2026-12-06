@@ -101,6 +101,38 @@ pub enum Permission {
     PoliciesManage,
     /// Run bulk imports.
     ImportsRun,
+    /// Read events, shifts and the schedule.
+    SchedulesRead,
+    /// Create events and shifts; assign and approve shift requests and swaps.
+    SchedulesWrite,
+    /// Read time entries, timesheets and work logs.
+    TimeRead,
+    /// Edit others' time entries; approve timesheets and work logs.
+    TimeManage,
+    /// Configure time-off types, policies and holidays; adjust balances.
+    TimeOffConfigure,
+    /// Approve or deny time-off requests.
+    TimeOffApprove,
+    /// Read pay schedules, pay runs, contractor payments and year-end data.
+    PayRead,
+    /// Build, change and lock pay runs; record contractor payments; exports.
+    PayManage,
+    /// Manage webhook subscriptions. Humans only.
+    WebhooksManage,
+    /// Read feedback, 1:1s, goals and corrective actions.
+    FeedbackRead,
+    /// Write feedback, 1:1s, goals and corrective actions.
+    FeedbackWrite,
+    /// Open and work HR cases. Humans only.
+    CasesAccess,
+    /// Read training and certifications.
+    TrainingRead,
+    /// Manage training items, assignments and certifications.
+    TrainingManage,
+    /// Run offboarding checklists.
+    OffboardingManage,
+    /// Run reports and exports.
+    ReportsRead,
 }
 
 impl Permission {
@@ -130,6 +162,22 @@ impl Permission {
             Permission::ConfidentialAccess => "confidential_access",
             Permission::PoliciesManage => "policies_manage",
             Permission::ImportsRun => "imports_run",
+            Permission::SchedulesRead => "schedules_read",
+            Permission::SchedulesWrite => "schedules_write",
+            Permission::TimeRead => "time_read",
+            Permission::TimeManage => "time_manage",
+            Permission::TimeOffConfigure => "time_off_configure",
+            Permission::TimeOffApprove => "time_off_approve",
+            Permission::PayRead => "pay_read",
+            Permission::PayManage => "pay_manage",
+            Permission::WebhooksManage => "webhooks_manage",
+            Permission::FeedbackRead => "feedback_read",
+            Permission::FeedbackWrite => "feedback_write",
+            Permission::CasesAccess => "cases_access",
+            Permission::TrainingRead => "training_read",
+            Permission::TrainingManage => "training_manage",
+            Permission::OffboardingManage => "offboarding_manage",
+            Permission::ReportsRead => "reports_read",
         }
     }
 
@@ -168,6 +216,22 @@ impl Permission {
             Permission::ConfidentialAccess => &[Owner, HrAdmin],
             Permission::PoliciesManage => &[Owner, HrAdmin],
             Permission::ImportsRun => &[Owner, HrAdmin],
+            Permission::SchedulesRead => &[Owner, HrAdmin, PayrollAdmin, Manager, Accountant],
+            Permission::SchedulesWrite => &[Owner, HrAdmin, Manager],
+            Permission::TimeRead => &[Owner, HrAdmin, PayrollAdmin, Manager, Accountant],
+            Permission::TimeManage => &[Owner, HrAdmin, PayrollAdmin, Manager],
+            Permission::TimeOffConfigure => &[Owner, HrAdmin],
+            Permission::TimeOffApprove => &[Owner, HrAdmin, Manager],
+            Permission::PayRead => &[Owner, HrAdmin, PayrollAdmin, Accountant],
+            Permission::PayManage => &[Owner, PayrollAdmin],
+            Permission::WebhooksManage => &[Owner],
+            Permission::FeedbackRead => &[Owner, HrAdmin, Manager],
+            Permission::FeedbackWrite => &[Owner, HrAdmin, Manager],
+            Permission::CasesAccess => &[Owner, HrAdmin, Investigator],
+            Permission::TrainingRead => &[Owner, HrAdmin, Manager],
+            Permission::TrainingManage => &[Owner, HrAdmin],
+            Permission::OffboardingManage => &[Owner, HrAdmin],
+            Permission::ReportsRead => &[Owner, HrAdmin, PayrollAdmin, Accountant],
         }
     }
 
@@ -179,6 +243,8 @@ impl Permission {
                 | Permission::SensitiveWrite
                 | Permission::UsersManage
                 | Permission::ConfidentialAccess
+                | Permission::WebhooksManage
+                | Permission::CasesAccess
         )
     }
 }
