@@ -232,6 +232,18 @@ impl From<LocationRow> for WorkLocation {
 
 const LOCATION_COLS: &str = "id, organization_id, legal_employer_id, name, address_line1, address_line2, address_city, address_state, address_postal_code, time_zone, active, created_at, updated_at";
 
+/// Work locations can only be created or changed under an active legal employer (WP-113).
+fn require_active_employer(employer: &LegalEmployer) -> Result<()> {
+    if employer.active {
+        Ok(())
+    } else {
+        Err(Error::Validation(vec![hrms_core::FieldError::new(
+            "legal_employer_id",
+            "is inactive",
+        )]))
+    }
+}
+
 pub async fn create_work_location(
     store: &Store,
     actor: &Actor,
@@ -239,8 +251,8 @@ pub async fn create_work_location(
 ) -> Result<WorkLocation> {
     actor.require(Permission::OrgWrite)?;
     validate_new_work_location(&input)?;
-    // Cross-entity check: the employer must exist in this organization.
-    get_legal_employer(store, actor, input.legal_employer_id)
+    // Cross-entity check: the employer must exist in this organization and be active (WP-113).
+    let employer = get_legal_employer(store, actor, input.legal_employer_id)
         .await
         .map_err(|_| {
             Error::Validation(vec![hrms_core::FieldError::new(
@@ -248,6 +260,7 @@ pub async fn create_work_location(
                 "does not exist",
             )])
         })?;
+    require_active_employer(&employer)?;
     let t = now();
     let l = WorkLocation {
         id: new_id(),
@@ -327,6 +340,8 @@ pub async fn update_work_location(
     actor.require(Permission::OrgWrite)?;
     validate_update_work_location(&input)?;
     let before = get_work_location(store, actor, id).await?;
+    // The location's legal employer must be active (WP-113).
+    require_active_employer(&get_legal_employer(store, actor, before.legal_employer_id).await?)?;
     let mut after = before.clone();
     if let Some(name) = input.name {
         after.name = name.trim().to_string();
@@ -467,6 +482,62 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn location_requires_active_employer() {
+        let (store, owner) = setup().await;
+        let e = create_legal_employer(&store, &owner, sample_employer())
+            .await
+            .unwrap();
+        let l = create_work_location(
+            &store,
+            &owner,
+            NewWorkLocation {
+                legal_employer_id: e.id,
+                name: "HQ".into(),
+                address: sample_employer().address,
+                time_zone: "America/New_York".into(),
+            },
+        )
+        .await
+        .unwrap();
+        update_legal_employer(
+            &store,
+            &owner,
+            e.id,
+            UpdateLegalEmployer {
+                active: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        // Neither a new location nor a change to an existing one is allowed under an inactive employer.
+        let new_location = NewWorkLocation {
+            legal_employer_id: e.id,
+            name: "Annex".into(),
+            address: sample_employer().address,
+            time_zone: "America/New_York".into(),
+        };
+        let Err(Error::Validation(errs)) = create_work_location(&store, &owner, new_location).await
+        else {
+            panic!("inactive employer must be rejected")
+        };
+        assert_eq!(errs[0].field, "legal_employer_id");
+        assert!(matches!(
+            update_work_location(
+                &store,
+                &owner,
+                l.id,
+                UpdateWorkLocation {
+                    name: Some("Renamed".into()),
+                    ..Default::default()
+                },
+            )
+            .await,
+            Err(Error::Validation(_))
+        ));
     }
 
     #[tokio::test]

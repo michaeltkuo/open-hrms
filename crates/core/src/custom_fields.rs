@@ -252,28 +252,86 @@ fn check_value(v: &mut Validator, field: &str, def: &CustomFieldDef, value: &Val
     }
 }
 
+/// True when a value counts as "no value": JSON null, or text that is blank once trimmed.
+fn is_blank(def: &CustomFieldDef, value: &Value) -> bool {
+    value.is_null()
+        || (def.field_type == FieldType::Text
+            && value.as_str().is_some_and(|s| s.trim().is_empty()))
+}
+
 /// Validates a record's custom values against the definitions for its entity.
 ///
-/// Only active definitions count: a value whose key has no active definition is an
-/// "unknown field" error, and an inactive required definition is not enforced.
-/// Null is treated as absent. Field names in errors are `custom_fields.<key>`.
+/// `defs` is every definition for the entity, active and inactive, or only the active ones (create).
+/// A key with no definition at all is an "unknown field" error. A key whose definition is inactive is
+/// kept without validation (WP-113). Null and blank text count as absent, and only active required
+/// fields are enforced. Field names in errors are `custom_fields.<key>`.
 pub fn validate_values(defs: &[CustomFieldDef], values: &Map<String, Value>) -> Result<()> {
     let mut v = Validator::new();
-    let active: Vec<&CustomFieldDef> = defs.iter().filter(|d| d.active).collect();
     for key in values.keys() {
-        if !active.iter().any(|d| &d.key == key) {
+        if !defs.iter().any(|d| &d.key == key) {
             v.error(&format!("custom_fields.{key}"), "unknown field");
         }
     }
-    for def in active {
+    for def in defs.iter().filter(|d| d.active) {
         let field = format!("custom_fields.{}", def.key);
-        match values.get(&def.key).filter(|x| !x.is_null()) {
-            None if def.required => v.error(&field, "is required"),
-            None => {}
-            Some(value) => check_value(&mut v, &field, def, value),
+        match values.get(&def.key) {
+            Some(value) if !is_blank(def, value) => check_value(&mut v, &field, def, value),
+            _ if def.required => v.error(&field, "is required"),
+            _ => {}
         }
     }
     v.finish()
+}
+
+/// Validates a PATCH of custom values against the stored values (WP-113).
+///
+/// Only keys present in `patch` are checked. A JSON null removes a value, so a null for an active
+/// required field fails with "is required". A key of an inactive definition may only be sent with the
+/// value it already has, otherwise "field is inactive". Required fields missing from `existing` do not
+/// fail a PATCH.
+pub fn validate_patch(
+    defs: &[CustomFieldDef],
+    existing: &Map<String, Value>,
+    patch: &Map<String, Value>,
+) -> Result<()> {
+    let mut v = Validator::new();
+    for (key, value) in patch {
+        let field = format!("custom_fields.{key}");
+        let Some(def) = defs.iter().find(|d| &d.key == key) else {
+            v.error(&field, "unknown field");
+            continue;
+        };
+        if !def.active {
+            let same = match existing.get(key).filter(|x| !x.is_null()) {
+                Some(stored) => stored == value,
+                None => value.is_null(),
+            };
+            v.check(same, &field, "field is inactive");
+        } else if is_blank(def, value) {
+            if def.required {
+                v.error(&field, "is required");
+            }
+        } else {
+            check_value(&mut v, &field, def, value);
+        }
+    }
+    v.finish()
+}
+
+/// Applies a PATCH to stored values: a key with JSON null is removed, any other key replaces.
+pub fn merge_values(
+    existing: &Map<String, Value>,
+    patch: &Map<String, Value>,
+) -> Map<String, Value> {
+    let mut out = existing.clone();
+    for (key, value) in patch {
+        if value.is_null() {
+            out.remove(key);
+        } else {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -534,19 +592,108 @@ mod tests {
     }
 
     #[test]
-    fn inactive_definitions_are_ignored() {
+    fn inactive_definitions_are_kept_not_validated() {
         let inactive_required = def("old", FieldType::Text, true, false, &[]);
+        let defs = std::slice::from_ref(&inactive_required);
         // Not enforced when missing.
-        assert!(
-            validate_values(std::slice::from_ref(&inactive_required), &values(json!({}))).is_ok()
+        assert!(validate_values(defs, &values(json!({}))).is_ok());
+        // A stored value of any shape is kept, not validated.
+        assert!(validate_values(defs, &values(json!({ "old": 42 }))).is_ok());
+        // A key with no definition at all is still an error.
+        assert_eq!(
+            fields_of(validate_values(defs, &values(json!({ "gone": "x" })))),
+            ["custom_fields.gone"]
         );
-        // And a value for it is an unknown field.
+    }
+
+    #[test]
+    fn blank_text_counts_as_missing_when_required() {
+        let req = def("badge", FieldType::Text, true, true, &[]);
         assert_eq!(
             fields_of(validate_values(
-                &[inactive_required],
-                &values(json!({ "old": "x" }))
+                std::slice::from_ref(&req),
+                &values(json!({ "badge": "   " }))
+            )),
+            ["custom_fields.badge"]
+        );
+        let opt = def("note", FieldType::Text, false, true, &[]);
+        assert!(validate_values(&[opt], &values(json!({ "note": "  " }))).is_ok());
+    }
+
+    #[test]
+    fn merge_removes_null_and_replaces_others() {
+        let existing = values(json!({ "a": 1, "b": "x", "c": true }));
+        let patch = values(json!({ "b": "y", "c": null, "d": 4 }));
+        assert_eq!(
+            merge_values(&existing, &patch),
+            values(json!({ "a": 1, "b": "y", "d": 4 }))
+        );
+        // Untouched keys are kept; an empty patch changes nothing.
+        assert_eq!(merge_values(&existing, &Map::new()), existing);
+    }
+
+    #[test]
+    fn patch_checks_only_present_keys() {
+        let req = def("badge", FieldType::Text, true, true, &[]);
+        let opt = def("note", FieldType::Text, false, true, &[]);
+        let defs = [req, opt];
+        let existing = values(json!({ "badge": "A1", "note": "n" }));
+        // Missing required fields do not fail a PATCH.
+        assert!(validate_patch(&defs, &existing, &values(json!({ "note": "m" }))).is_ok());
+        // A null for an active required field fails.
+        assert_eq!(
+            fields_of(validate_patch(
+                &defs,
+                &existing,
+                &values(json!({ "badge": null }))
+            )),
+            ["custom_fields.badge"]
+        );
+        // A null for an optional field removes it, so it passes.
+        assert!(validate_patch(&defs, &existing, &values(json!({ "note": null }))).is_ok());
+        // Values are still type-checked.
+        let num = [def("n", FieldType::Number, false, true, &[])];
+        assert_eq!(
+            fields_of(validate_patch(
+                &num,
+                &Map::new(),
+                &values(json!({ "n": "x" }))
+            )),
+            ["custom_fields.n"]
+        );
+    }
+
+    #[test]
+    fn patch_on_inactive_field_must_keep_its_value() {
+        let old = def("old", FieldType::Text, true, false, &[]);
+        let defs = [old];
+        let existing = values(json!({ "old": "x" }));
+        assert!(validate_patch(&defs, &existing, &values(json!({ "old": "x" }))).is_ok());
+        assert_eq!(
+            fields_of(validate_patch(
+                &defs,
+                &existing,
+                &values(json!({ "old": "y" }))
             )),
             ["custom_fields.old"]
+        );
+        assert_eq!(
+            fields_of(validate_patch(
+                &defs,
+                &existing,
+                &values(json!({ "old": null }))
+            )),
+            ["custom_fields.old"]
+        );
+        // Nothing stored and null sent: nothing to change.
+        assert!(validate_patch(&defs, &Map::new(), &values(json!({ "old": null }))).is_ok());
+        assert_eq!(
+            fields_of(validate_patch(
+                &defs,
+                &Map::new(),
+                &values(json!({ "zz": 1 }))
+            )),
+            ["custom_fields.zz"]
         );
     }
 

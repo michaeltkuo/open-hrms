@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::Result;
+use crate::serde_util::double_option;
 use crate::validate::Validator;
 
 /// A team or unit inside the organization.
@@ -28,10 +29,14 @@ pub struct NewDepartment {
     pub parent_id: Option<Uuid>,
 }
 
+/// Input for updating a department. Absent leaves a field as is; `null` clears `code` or `parent_id`
+/// (WP-113).
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct UpdateDepartment {
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
     pub code: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
     pub parent_id: Option<Option<Uuid>>,
     pub active: Option<bool>,
 }
@@ -174,6 +179,17 @@ mod tests {
             parent_id: None,
         };
         assert!(validate_new_department(&empty_code).is_err());
+    }
+
+    #[test]
+    fn null_clears_code_and_parent() {
+        let u: UpdateDepartment =
+            serde_json::from_str(r#"{"code": null, "parent_id": null}"#).unwrap();
+        assert_eq!(u.code, Some(None));
+        assert_eq!(u.parent_id, Some(None));
+        let absent: UpdateDepartment = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.code, None);
+        assert_eq!(absent.parent_id, None);
     }
 
     #[test]

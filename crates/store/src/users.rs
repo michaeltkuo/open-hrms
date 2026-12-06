@@ -597,7 +597,7 @@ mod tests {
                     &store,
                     agent,
                     worker_id,
-                    hrms_core::workers::SensitiveData::default()
+                    hrms_core::workers::SensitivePatch::default()
                 )
                 .await,
                 Err(Error::Forbidden(_))

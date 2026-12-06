@@ -322,6 +322,54 @@ impl std::fmt::Debug for SensitiveData {
     }
 }
 
+/// A PATCH of sensitive data (WP-113). Absent fields keep their stored value, `null` clears the
+/// field, and a value replaces it. Unknown keys (for example `ssn`) are rejected.
+///
+/// `Debug` is redacted, like `SensitiveData`.
+#[derive(Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SensitivePatch {
+    #[serde(default, deserialize_with = "double_option")]
+    pub tin: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub tin_type: Option<Option<TinType>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub date_of_birth: Option<Option<NaiveDate>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub bank_routing: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub bank_account: Option<Option<String>>,
+}
+
+impl SensitivePatch {
+    /// The data after this patch: each present field replaces the current value, null clears it.
+    pub fn apply(&self, current: SensitiveData) -> SensitiveData {
+        let mut out = current;
+        if let Some(v) = &self.tin {
+            out.tin = v.clone();
+        }
+        if let Some(v) = self.tin_type {
+            out.tin_type = v;
+        }
+        if let Some(v) = self.date_of_birth {
+            out.date_of_birth = v;
+        }
+        if let Some(v) = &self.bank_routing {
+            out.bank_routing = v.clone();
+        }
+        if let Some(v) = &self.bank_account {
+            out.bank_account = v.clone();
+        }
+        out
+    }
+}
+
+impl std::fmt::Debug for SensitivePatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SensitivePatch(<redacted>)")
+    }
+}
+
 /// Filters for `list_workers`. `q` matches legal first/last name, preferred name or email, case-insensitively.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WorkerFilter {
@@ -527,6 +575,9 @@ pub fn validate_employment(w: &Worker) -> Result<()> {
 /// Validates sensitive data. `today` bounds the date of birth ("not in the future").
 pub fn validate_sensitive(input: &SensitiveData, today: NaiveDate) -> Result<()> {
     let mut v = Validator::new();
+    if input.tin_type.is_some() && input.tin.is_none() {
+        v.error("tin_type", "set together with tin");
+    }
     if let Some(tin) = &input.tin {
         match input.tin_type {
             None => v.error("tin_type", "is required when tin is given"),
@@ -560,6 +611,11 @@ pub fn validate_sensitive(input: &SensitiveData, today: NaiveDate) -> Result<()>
     if let Some(account) = &input.bank_account {
         let ok = (4..=17).contains(&account.len()) && account.bytes().all(|b| b.is_ascii_digit());
         v.check(ok, "bank_account", "must be 4 to 17 digits");
+    }
+    match (&input.bank_routing, &input.bank_account) {
+        (Some(_), None) => v.error("bank_account", "set together with bank_routing"),
+        (None, Some(_)) => v.error("bank_routing", "set together with bank_account"),
+        _ => {}
     }
     v.finish()
 }
@@ -952,6 +1008,73 @@ mod tests {
             ..Default::default()
         };
         assert!(!format!("{s:?}").contains("6789"));
+    }
+
+    #[test]
+    fn sensitive_patch_keeps_clears_and_replaces() {
+        let current = SensitiveData {
+            tin: Some("123-45-6789".into()),
+            tin_type: Some(TinType::Ssn),
+            date_of_birth: NaiveDate::from_ymd_opt(1990, 4, 12),
+            bank_routing: Some("011000015".into()),
+            bank_account: Some("123456789".into()),
+        };
+        // Absent keeps everything.
+        assert_eq!(SensitivePatch::default().apply(current.clone()), current);
+        // A bank pair replaces together and keeps the TIN and DOB.
+        let bank: SensitivePatch =
+            serde_json::from_str(r#"{"bank_account": "9876543210", "bank_routing": "011000015"}"#)
+                .unwrap();
+        let out = bank.apply(current.clone());
+        assert_eq!(out.bank_account.as_deref(), Some("9876543210"));
+        assert_eq!(out.tin, current.tin);
+        assert_eq!(out.date_of_birth, current.date_of_birth);
+        // Null clears one field.
+        let clear: SensitivePatch = serde_json::from_str(r#"{"date_of_birth": null}"#).unwrap();
+        let out = clear.apply(current.clone());
+        assert_eq!(out.date_of_birth, None);
+        assert_eq!(out.tin, current.tin);
+    }
+
+    #[test]
+    fn sensitive_patch_rejects_unknown_keys() {
+        let r: std::result::Result<SensitivePatch, _> = serde_json::from_str(r#"{"ssn": "123"}"#);
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn sensitive_patch_debug_is_redacted() {
+        let p: SensitivePatch = serde_json::from_str(r#"{"tin": "123-45-6789"}"#).unwrap();
+        assert!(!format!("{p:?}").contains("6789"));
+    }
+
+    #[test]
+    fn tin_type_needs_tin_and_bank_fields_pair_up() {
+        let type_only = SensitiveData {
+            tin_type: Some(TinType::Ssn),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(validate_sensitive(&type_only, today())),
+            ["tin_type"]
+        );
+
+        let routing_only = SensitiveData {
+            bank_routing: Some("011000015".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(validate_sensitive(&routing_only, today())),
+            ["bank_account"]
+        );
+        let account_only = SensitiveData {
+            bank_account: Some("123456789".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(validate_sensitive(&account_only, today())),
+            ["bank_routing"]
+        );
     }
 
     #[test]

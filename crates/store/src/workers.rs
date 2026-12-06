@@ -2,6 +2,7 @@
 //! entry point used by personnel actions (WP-104). Follows the shape of `organization.rs`.
 use chrono::{DateTime, NaiveDate, Utc};
 use hrms_core::auth::{Actor, Permission};
+use hrms_core::custom_fields::{CustomEntity, CustomFieldDef, FieldType};
 use hrms_core::ids::new_id;
 use hrms_core::organization::Address;
 use hrms_core::workers::*;
@@ -241,34 +242,141 @@ async fn exists(conn: &mut SqliteConnection, table: &str, org: Uuid, id: Uuid) -
     Ok(n > 0)
 }
 
-/// Checks that the referenced legal employer, home location and manager exist in the organization.
-/// Each missing one is a field error on that field.
+/// The `active` flag of a row in `table` (a constant with an `active` column), or `None` if it does not exist.
+async fn active_flag(
+    conn: &mut SqliteConnection,
+    table: &str,
+    org: Uuid,
+    id: Uuid,
+) -> Result<Option<bool>> {
+    sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!(
+        "SELECT active FROM {table} WHERE organization_id = ? AND id = ?"
+    )))
+    .bind(org)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_err)
+}
+
+/// A work location's legal employer and `active` flag, or `None` if it does not exist.
+async fn location_employer_and_active(
+    conn: &mut SqliteConnection,
+    org: Uuid,
+    id: Uuid,
+) -> Result<Option<(Uuid, bool)>> {
+    sqlx::query_as::<_, (Uuid, bool)>(
+        "SELECT legal_employer_id, active FROM work_locations WHERE organization_id = ? AND id = ?",
+    )
+    .bind(org)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_err)
+}
+
+/// A worker's status and manager, or `None` if the worker does not exist.
+async fn worker_status_and_manager(
+    conn: &mut SqliteConnection,
+    org: Uuid,
+    id: Uuid,
+) -> Result<Option<(String, Option<Uuid>)>> {
+    sqlx::query_as::<_, (String, Option<Uuid>)>(
+        "SELECT status, manager_id FROM workers WHERE organization_id = ? AND id = ?",
+    )
+    .bind(org)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_err)
+}
+
+/// True when following `manager_id` upward from `start` reaches `target` (WP-113). Gives up after
+/// 100 steps, so corrupt data cannot loop forever.
+async fn reaches_upward(
+    conn: &mut SqliteConnection,
+    org: Uuid,
+    start: Uuid,
+    target: Uuid,
+) -> Result<bool> {
+    let mut current = Some(start);
+    for _ in 0..100 {
+        let Some(node) = current else {
+            return Ok(false);
+        };
+        if node == target {
+            return Ok(true);
+        }
+        current = worker_status_and_manager(&mut *conn, org, node)
+            .await?
+            .and_then(|(_, manager)| manager);
+    }
+    Ok(false)
+}
+
+/// Checks the references of a worker record (WP-113). Each problem is one field error on that field:
+///
+/// - the legal employer, home location and department exist and are active; the home location belongs
+///   to the worker's legal employer;
+/// - the manager exists, is not terminated, and (for an existing worker, `worker_id` set) following the
+///   manager chain upward never reaches the worker.
+///
+/// `worker_id` is `None` on create.
 async fn check_refs(
     conn: &mut SqliteConnection,
     org: Uuid,
+    worker_id: Option<Uuid>,
     legal_employer_id: Uuid,
     home_location_id: Option<Uuid>,
     department_id: Option<Uuid>,
     manager_id: Option<Uuid>,
 ) -> Result<()> {
     let mut errs = Vec::new();
-    if !exists(&mut *conn, "legal_employers", org, legal_employer_id).await? {
-        errs.push(FieldError::new("legal_employer_id", "does not exist"));
+    match active_flag(&mut *conn, "legal_employers", org, legal_employer_id).await? {
+        None => errs.push(FieldError::new("legal_employer_id", "does not exist")),
+        Some(false) => errs.push(FieldError::new("legal_employer_id", "is inactive")),
+        Some(true) => {}
     }
-    if let Some(id) = home_location_id
-        && !exists(&mut *conn, "work_locations", org, id).await?
-    {
-        errs.push(FieldError::new("home_location_id", "does not exist"));
+    if let Some(id) = home_location_id {
+        match location_employer_and_active(&mut *conn, org, id).await? {
+            None => errs.push(FieldError::new("home_location_id", "does not exist")),
+            Some((employer, active)) => {
+                if !active {
+                    errs.push(FieldError::new("home_location_id", "is inactive"));
+                }
+                if employer != legal_employer_id {
+                    errs.push(FieldError::new(
+                        "home_location_id",
+                        "belongs to another legal employer",
+                    ));
+                }
+            }
+        }
     }
-    if let Some(id) = department_id
-        && !exists(&mut *conn, "departments", org, id).await?
-    {
-        errs.push(FieldError::new("department_id", "does not exist"));
+    if let Some(id) = department_id {
+        match active_flag(&mut *conn, "departments", org, id).await? {
+            None => errs.push(FieldError::new("department_id", "does not exist")),
+            Some(false) => errs.push(FieldError::new("department_id", "is inactive")),
+            Some(true) => {}
+        }
     }
-    if let Some(id) = manager_id
-        && !exists(&mut *conn, "workers", org, id).await?
-    {
-        errs.push(FieldError::new("manager_id", "does not exist"));
+    if let Some(id) = manager_id {
+        match worker_status_and_manager(&mut *conn, org, id).await? {
+            None => errs.push(FieldError::new("manager_id", "does not exist")),
+            Some((status, _)) => {
+                if status == WorkerStatus::Terminated.as_str() {
+                    errs.push(FieldError::new("manager_id", "is terminated"));
+                }
+                if let Some(me) = worker_id
+                    && reaches_upward(&mut *conn, org, id, me).await?
+                {
+                    errs.push(FieldError::new(
+                        "manager_id",
+                        "would create a reporting cycle",
+                    ));
+                }
+            }
+        }
     }
     if errs.is_empty() {
         Ok(())
@@ -277,20 +385,58 @@ async fn check_refs(
     }
 }
 
-/// Checks custom field values against the organization's active worker field definitions (WP-105).
-/// Runs before the transaction opens: it reads through the pool.
+/// Checks custom field values for create against the organization's active worker field definitions
+/// (WP-105). Runs before the transaction opens: it reads through the pool.
 async fn validate_custom_fields(
     store: &Store,
     org: Uuid,
     values: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<()> {
-    let defs = crate::custom_fields::active_defs_for(
-        store,
-        org,
-        hrms_core::custom_fields::CustomEntity::Worker,
-    )
-    .await?;
+    let defs = crate::custom_fields::active_defs_for(store, org, CustomEntity::Worker).await?;
     hrms_core::custom_fields::validate_values(&defs, values)
+}
+
+/// Every worker field definition, active or inactive (WP-113), for PATCH. Loads only the columns the
+/// validator reads; the other fields of `CustomFieldDef` are placeholders that no check looks at.
+async fn all_worker_defs(conn: &mut SqliteConnection, org: Uuid) -> Result<Vec<CustomFieldDef>> {
+    #[derive(sqlx::FromRow)]
+    struct DefCore {
+        field_key: String,
+        field_type: String,
+        options: String,
+        required: bool,
+        active: bool,
+    }
+    let rows = sqlx::query_as::<_, DefCore>(
+        "SELECT field_key, field_type, options, required, active FROM custom_field_defs
+         WHERE organization_id = ? AND entity = ? ORDER BY position, id",
+    )
+    .bind(org)
+    .bind(CustomEntity::Worker.as_str())
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    let t = now();
+    rows.into_iter()
+        .map(|r| {
+            Ok(CustomFieldDef {
+                id: Uuid::nil(),
+                organization_id: org,
+                entity: CustomEntity::Worker,
+                key: r.field_key,
+                label: String::new(),
+                field_type: FieldType::parse(&r.field_type)
+                    .ok_or_else(|| Error::internal("unknown field_type in custom_field_defs"))?,
+                options: serde_json::from_str(&r.options).map_err(Error::internal)?,
+                required: r.required,
+                help_text: None,
+                position: 0,
+                active: r.active,
+                created_at: t,
+                updated_at: t,
+            })
+        })
+        .collect()
 }
 
 fn trim_opt(s: Option<String>) -> Option<String> {
@@ -347,6 +493,7 @@ pub async fn create_worker(store: &Store, actor: &Actor, input: NewWorker) -> Re
     check_refs(
         &mut tx,
         actor.organization_id,
+        None,
         w.legal_employer_id,
         w.home_location_id,
         w.department_id,
@@ -429,9 +576,6 @@ pub async fn update_worker_profile(
         actor.require(Permission::WorkersWrite)?;
     }
     validate_update_worker_profile(&input)?;
-    if let Some(values) = &input.custom_fields {
-        validate_custom_fields(store, actor.organization_id, values).await?;
-    }
     let mut tx = store.begin().await?;
     let before = load_worker(&mut tx, actor.organization_id, id).await?;
     let mut after = before.clone();
@@ -456,8 +600,11 @@ pub async fn update_worker_profile(
     if let Some(v) = input.address {
         after.address = v;
     }
-    if let Some(v) = input.custom_fields {
-        after.custom_fields = v;
+    if let Some(patch) = input.custom_fields {
+        // Every definition counts here, so a stored value of an inactive field is kept, not rejected (WP-113).
+        let defs = all_worker_defs(&mut tx, actor.organization_id).await?;
+        hrms_core::custom_fields::validate_patch(&defs, &before.custom_fields, &patch)?;
+        after.custom_fields = hrms_core::custom_fields::merge_values(&before.custom_fields, &patch);
     }
     after.updated_at = now();
     update_worker_row(&mut tx, &after).await?;
@@ -524,6 +671,7 @@ pub async fn preview_employment_change(
     check_refs(
         tx,
         actor.organization_id,
+        Some(worker_id),
         after.legal_employer_id,
         after.home_location_id,
         after.department_id,
@@ -690,20 +838,26 @@ pub async fn get_sensitive(store: &Store, actor: &Actor, id: Uuid) -> Result<Sen
     Ok(data)
 }
 
-/// Replaces the sensitive data (absent fields are cleared). Allowed with `SensitiveWrite`, or for the
-/// worker themself. Updates `tin_last4` in the same transaction. Audited as `update_sensitive` with
-/// masked before/after copies. Returns the updated worker.
+/// Patches the sensitive data (WP-113): absent fields keep their stored value, `null` clears a field.
+/// Allowed with `SensitiveWrite`, or for the worker themself. The merged result is validated, then
+/// written. Updates `tin_last4` in the same transaction. Audited as `update_sensitive` with masked
+/// before/after copies. Returns the updated worker.
 pub async fn set_sensitive(
     store: &Store,
     actor: &Actor,
     id: Uuid,
-    input: SensitiveData,
+    patch: SensitivePatch,
 ) -> Result<Worker> {
     sensitive_access(actor, id, Permission::SensitiveWrite)?;
     let t = now();
-    validate_sensitive(&input, t.date_naive())?;
     let crypto = &store.crypto;
     let org = actor.organization_id;
+    let mut tx = store.begin().await?;
+    let mut worker = load_worker(&mut tx, org, id).await?;
+    let stored = read_sensitive(&mut tx, crypto, org, id).await?;
+    let before = stored.as_ref().map(mask);
+    let input = patch.apply(stored.unwrap_or_default());
+    validate_sensitive(&input, t.date_naive())?;
     let tin_enc = input
         .tin
         .as_deref()
@@ -725,11 +879,6 @@ pub async fn set_sensitive(
         .transpose()?;
     let tin_last4 = input.tin.as_deref().map(last4);
 
-    let mut tx = store.begin().await?;
-    let mut worker = load_worker(&mut tx, org, id).await?;
-    let before = read_sensitive(&mut tx, crypto, org, id)
-        .await?
-        .map(|s| mask(&s));
     sqlx::query(
         "INSERT INTO worker_sensitive (worker_id, organization_id, tin_enc, tin_type, dob_enc,
              bank_routing_enc, bank_account_enc, updated_at)
@@ -891,6 +1040,29 @@ mod tests {
             date_of_birth: NaiveDate::from_ymd_opt(1990, 4, 12),
             bank_routing: Some("011000015".into()),
             bank_account: Some("123456789".into()),
+        }
+    }
+
+    /// The same data as `ssn_data`, as a patch that sets every field.
+    fn ssn_patch() -> SensitivePatch {
+        let d = ssn_data();
+        SensitivePatch {
+            tin: Some(d.tin),
+            tin_type: Some(d.tin_type),
+            date_of_birth: Some(d.date_of_birth),
+            bank_routing: Some(d.bank_routing),
+            bank_account: Some(d.bank_account),
+        }
+    }
+
+    /// A patch that clears every field.
+    fn clear_all_patch() -> SensitivePatch {
+        SensitivePatch {
+            tin: Some(None),
+            tin_type: Some(None),
+            date_of_birth: Some(None),
+            bank_routing: Some(None),
+            bank_account: Some(None),
         }
     }
 
@@ -1151,7 +1323,7 @@ mod tests {
             SensitiveData::default()
         );
 
-        let saved = set_sensitive(&store, &owner, w.id, ssn_data())
+        let saved = set_sensitive(&store, &owner, w.id, ssn_patch())
             .await
             .unwrap();
         assert_eq!(saved.tin_last4.as_deref(), Some("6789"));
@@ -1160,8 +1332,8 @@ mod tests {
             ssn_data()
         );
 
-        // Replacement clears what is absent.
-        let cleared = set_sensitive(&store, &owner, w.id, SensitiveData::default())
+        // A null for each field clears it.
+        let cleared = set_sensitive(&store, &owner, w.id, clear_all_patch())
             .await
             .unwrap();
         assert_eq!(cleared.tin_last4, None);
@@ -1169,7 +1341,7 @@ mod tests {
             get_sensitive(&store, &owner, w.id).await.unwrap(),
             SensitiveData::default()
         );
-        set_sensitive(&store, &owner, w.id, ssn_data())
+        set_sensitive(&store, &owner, w.id, ssn_patch())
             .await
             .unwrap();
 
@@ -1234,7 +1406,7 @@ mod tests {
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            set_sensitive(&store, &manager, w.id, ssn_data()).await,
+            set_sensitive(&store, &manager, w.id, ssn_patch()).await,
             Err(Error::Forbidden(_))
         ));
         // Payroll holds both WorkersRead and SensitiveRead/Write per the permission table.
@@ -1291,7 +1463,7 @@ mod tests {
             Err(Error::Forbidden(_))
         ));
 
-        set_sensitive(&store, &emp, me.id, ssn_data())
+        set_sensitive(&store, &emp, me.id, ssn_patch())
             .await
             .unwrap();
         assert_eq!(
@@ -1303,7 +1475,7 @@ mod tests {
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            set_sensitive(&store, &emp, other.id, ssn_data()).await,
+            set_sensitive(&store, &emp, other.id, ssn_patch()).await,
             Err(Error::Forbidden(_))
         ));
     }
@@ -1315,7 +1487,7 @@ mod tests {
         let w = create_worker(&store, &owner, new_worker(e.id, "Ada", "Lovelace"))
             .await
             .unwrap();
-        set_sensitive(&store, &owner, w.id, ssn_data())
+        set_sensitive(&store, &owner, w.id, ssn_patch())
             .await
             .unwrap();
         let other = Actor {
@@ -1461,5 +1633,343 @@ mod tests {
             .custom_fields
             .insert("shirt_size".into(), serde_json::json!("M"));
         create_worker(&store, &owner, input).await.unwrap();
+    }
+    #[tokio::test]
+    async fn sensitive_patch_keeps_absent_fields() {
+        let (store, owner) = setup().await;
+        let e = employer(&store, &owner).await;
+        let w = create_worker(&store, &owner, new_worker(e.id, "Ada", "Lovelace"))
+            .await
+            .unwrap();
+        set_sensitive(&store, &owner, w.id, ssn_patch())
+            .await
+            .unwrap();
+
+        // Bank fields only: the TIN and the date of birth stay.
+        let bank = SensitivePatch {
+            bank_routing: Some(Some("011000015".into())),
+            bank_account: Some(Some("9876543210".into())),
+            ..Default::default()
+        };
+        let saved = set_sensitive(&store, &owner, w.id, bank).await.unwrap();
+        assert_eq!(saved.tin_last4.as_deref(), Some("6789"));
+        let data = get_sensitive(&store, &owner, w.id).await.unwrap();
+        assert_eq!(data.tin.as_deref(), Some("123-45-6789"));
+        assert_eq!(data.tin_type, Some(TinType::Ssn));
+        assert_eq!(data.date_of_birth, NaiveDate::from_ymd_opt(1990, 4, 12));
+        assert_eq!(data.bank_account.as_deref(), Some("9876543210"));
+
+        // Clearing only the routing number leaves an account without one: rejected, nothing written.
+        let half = SensitivePatch {
+            bank_routing: Some(None),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(set_sensitive(&store, &owner, w.id, half).await),
+            ["bank_routing"]
+        );
+        assert_eq!(
+            get_sensitive(&store, &owner, w.id)
+                .await
+                .unwrap()
+                .bank_routing
+                .as_deref(),
+            Some("011000015")
+        );
+
+        // A TIN type with no TIN on a worker that has none is rejected.
+        let bare = create_worker(&store, &owner, new_worker(e.id, "Grace", "Hopper"))
+            .await
+            .unwrap();
+        let type_only = SensitivePatch {
+            tin_type: Some(Some(TinType::Ssn)),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(set_sensitive(&store, &owner, bare.id, type_only).await),
+            ["tin_type"]
+        );
+    }
+
+    #[tokio::test]
+    async fn references_must_be_active_and_matching() {
+        use crate::departments::{create_department, update_department};
+        use hrms_core::departments::{NewDepartment, UpdateDepartment};
+        let (store, owner) = setup().await;
+        let e = employer(&store, &owner).await;
+        let other = create_legal_employer(
+            &store,
+            &owner,
+            NewLegalEmployer {
+                name: "Other LLC".into(),
+                ein: None,
+                address: addr(),
+            },
+        )
+        .await
+        .unwrap();
+        let loc = create_work_location(
+            &store,
+            &owner,
+            NewWorkLocation {
+                legal_employer_id: e.id,
+                name: "HQ".into(),
+                address: addr(),
+                time_zone: "America/New_York".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let dept = create_department(
+            &store,
+            &owner,
+            NewDepartment {
+                name: "Ops".into(),
+                code: None,
+                parent_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let mut ada_input = new_worker(e.id, "Ada", "Lovelace");
+        ada_input.home_location_id = Some(loc.id);
+        ada_input.department_id = Some(dept.id);
+        let ada = create_worker(&store, &owner, ada_input).await.unwrap();
+
+        // A legal employer change that leaves a location of another employer.
+        let mut tx = store.begin().await.unwrap();
+        let switch = EmploymentChange {
+            legal_employer_id: Some(other.id),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(apply_employment_change(&mut tx, &owner, ada.id, switch).await),
+            ["home_location_id"]
+        );
+        tx.rollback().await.unwrap();
+
+        // Inactive department and inactive location.
+        update_department(
+            &store,
+            &owner,
+            dept.id,
+            UpdateDepartment {
+                active: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let annex = create_work_location(
+            &store,
+            &owner,
+            NewWorkLocation {
+                legal_employer_id: e.id,
+                name: "Annex".into(),
+                address: addr(),
+                time_zone: "America/New_York".into(),
+            },
+        )
+        .await
+        .unwrap();
+        crate::organization::update_work_location(
+            &store,
+            &owner,
+            annex.id,
+            hrms_core::organization::UpdateWorkLocation {
+                active: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let mut tx = store.begin().await.unwrap();
+        let transfer = EmploymentChange {
+            home_location_id: Some(Some(annex.id)),
+            department_id: Some(Some(dept.id)),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(apply_employment_change(&mut tx, &owner, ada.id, transfer).await),
+            ["home_location_id", "department_id"]
+        );
+        tx.rollback().await.unwrap();
+
+        // Creating under an inactive employer fails.
+        update_legal_employer_active(&store, &owner, other.id, false).await;
+        let mut lost = new_worker(other.id, "Lost", "Soul");
+        lost.flsa_status = Some(FlsaStatus::NonExempt);
+        assert_eq!(
+            fields(create_worker(&store, &owner, lost).await),
+            ["legal_employer_id"]
+        );
+    }
+
+    /// Sets a legal employer's `active` flag, for tests.
+    async fn update_legal_employer_active(store: &Store, owner: &Actor, id: Uuid, active: bool) {
+        crate::organization::update_legal_employer(
+            store,
+            owner,
+            id,
+            hrms_core::organization::UpdateLegalEmployer {
+                active: Some(active),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn manager_must_be_live_and_not_create_a_cycle() {
+        let (store, owner) = setup().await;
+        let e = employer(&store, &owner).await;
+        let boss = create_worker(&store, &owner, new_worker(e.id, "Boss", "Person"))
+            .await
+            .unwrap();
+        let mut tx = store.begin().await.unwrap();
+        apply_employment_change(
+            &mut tx,
+            &owner,
+            boss.id,
+            EmploymentChange {
+                status: Some(WorkerStatus::Terminated),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut report = new_worker(e.id, "Ada", "Lovelace");
+        report.manager_id = Some(boss.id);
+        assert_eq!(
+            fields(create_worker(&store, &owner, report).await),
+            ["manager_id"]
+        );
+
+        // A -> B is fine; B -> A closes a loop.
+        let a = create_worker(&store, &owner, new_worker(e.id, "Ann", "A"))
+            .await
+            .unwrap();
+        let b = create_worker(&store, &owner, new_worker(e.id, "Ben", "B"))
+            .await
+            .unwrap();
+        let mut tx = store.begin().await.unwrap();
+        apply_employment_change(
+            &mut tx,
+            &owner,
+            a.id,
+            EmploymentChange {
+                manager_id: Some(Some(b.id)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = store.begin().await.unwrap();
+        let loop_back = EmploymentChange {
+            manager_id: Some(Some(a.id)),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(apply_employment_change(&mut tx, &owner, b.id, loop_back).await),
+            ["manager_id"]
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn profile_patch_merges_custom_fields() {
+        use hrms_core::custom_fields::{
+            CustomEntity, FieldType, NewCustomFieldDef, UpdateCustomFieldDef,
+        };
+        let (store, owner) = setup().await;
+        let e = employer(&store, &owner).await;
+        let def = |key: &str| NewCustomFieldDef {
+            entity: CustomEntity::Worker,
+            key: key.into(),
+            label: key.into(),
+            field_type: FieldType::Text,
+            options: None,
+            required: None,
+            help_text: None,
+            position: None,
+        };
+        crate::custom_fields::create_custom_field(&store, &owner, def("badge"))
+            .await
+            .unwrap();
+        let shirt = crate::custom_fields::create_custom_field(&store, &owner, def("shirt"))
+            .await
+            .unwrap();
+        let mut input = new_worker(e.id, "Ada", "Lovelace");
+        input
+            .custom_fields
+            .insert("badge".into(), serde_json::json!("A1"));
+        input
+            .custom_fields
+            .insert("shirt".into(), serde_json::json!("M"));
+        let w = create_worker(&store, &owner, input).await.unwrap();
+
+        // A patch with one key keeps the others.
+        let patch = |v: serde_json::Value| UpdateWorkerProfile {
+            custom_fields: Some(v.as_object().unwrap().clone()),
+            ..Default::default()
+        };
+        let p = update_worker_profile(
+            &store,
+            &owner,
+            w.id,
+            patch(serde_json::json!({"shirt": "L"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            p.custom_fields,
+            serde_json::json!({"badge": "A1", "shirt": "L"})
+                .as_object()
+                .unwrap()
+                .clone()
+        );
+
+        // After a field is deactivated, a GET-then-PATCH round trip still works.
+        crate::custom_fields::update_custom_field(
+            &store,
+            &owner,
+            shirt.id,
+            UpdateCustomFieldDef {
+                active: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let got = get_worker(&store, &owner, w.id).await.unwrap();
+        let round = update_worker_profile(
+            &store,
+            &owner,
+            w.id,
+            UpdateWorkerProfile {
+                custom_fields: Some(got.custom_fields.clone()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(round.custom_fields, got.custom_fields);
+        // Changing the inactive field is rejected.
+        assert_eq!(
+            fields(
+                update_worker_profile(
+                    &store,
+                    &owner,
+                    w.id,
+                    patch(serde_json::json!({"shirt": "XL"}))
+                )
+                .await
+            ),
+            ["custom_fields.shirt"]
+        );
     }
 }

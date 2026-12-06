@@ -5,7 +5,9 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
-use hrms_core::workers::{NewWorker, SensitiveData, UpdateWorkerProfile, Worker, WorkerFilter};
+use hrms_core::workers::{
+    NewWorker, SensitiveData, SensitivePatch, UpdateWorkerProfile, Worker, WorkerFilter,
+};
 use hrms_core::{Error, FieldError};
 use hrms_store::workers as store;
 use uuid::Uuid;
@@ -23,7 +25,7 @@ pub fn routes() -> Router<AppState> {
         .route("/workers/{id}", get(get_worker).patch(update_worker))
         .route(
             "/workers/{id}/sensitive",
-            get(get_sensitive).put(set_sensitive),
+            get(get_sensitive).put(set_sensitive).patch(set_sensitive),
         )
         .route("/me/worker", get(my_worker))
 }
@@ -76,12 +78,14 @@ async fn get_sensitive(
     Ok(axum::Json(store::get_sensitive(&s.store, &a, id).await?))
 }
 
-/// Replaces the sensitive data. Returns the worker, which carries only `tin_last4`.
+/// Patches the sensitive data (PATCH, or PUT kept for the web UI): absent fields keep their value,
+/// `null` clears one. Unknown keys such as `ssn` are rejected. Returns the worker, which carries
+/// only `tin_last4`.
 async fn set_sensitive(
     State(s): State<AppState>,
     Auth(a): Auth,
     Path(id): Path<Uuid>,
-    Json(i): Json<SensitiveData>,
+    Json(i): Json<SensitivePatch>,
 ) -> Out<Worker> {
     Ok(axum::Json(store::set_sensitive(&s.store, &a, id, i).await?))
 }
@@ -319,6 +323,129 @@ mod tests {
         assert_eq!(s, 403);
         let (s, _) = app.get_as("/api/v1/workers", &employee).await;
         assert_eq!(s, 403);
+    }
+
+    #[tokio::test]
+    async fn sensitive_patch_keeps_absent_fields() {
+        let app = TestApp::new().await;
+        let e = employer(&app).await;
+        let id = worker(&app, &e, "ada@example.com").await;
+        let path = format!("/api/v1/workers/{id}/sensitive");
+        let (s, body) = app
+            .request(
+                Method::PUT,
+                &path,
+                &app.token,
+                Some(json!({
+                    "tin": "123-45-6789", "tin_type": "ssn", "date_of_birth": "1990-04-12"
+                })),
+            )
+            .await;
+        assert_eq!(s, 200, "{body}");
+
+        // PATCH with only the bank fields keeps the TIN and the date of birth.
+        let (s, body) = app
+            .request(
+                Method::PATCH,
+                &path,
+                &app.token,
+                Some(json!({ "bank_account": "123456789", "bank_routing": "011000015" })),
+            )
+            .await;
+        assert_eq!(s, 200, "{body}");
+        let (s, body) = app.get(&path).await;
+        assert_eq!(s, 200);
+        assert_eq!(body["tin"], "123-45-6789");
+        assert_eq!(body["tin_type"], "ssn");
+        assert_eq!(body["date_of_birth"], "1990-04-12");
+        assert_eq!(body["bank_account"], "123456789");
+
+        // Unknown keys are rejected.
+        let (s, body) = app
+            .request(
+                Method::PATCH,
+                &path,
+                &app.token,
+                Some(json!({ "ssn": "123" })),
+            )
+            .await;
+        assert_eq!(s, 422, "{body}");
+
+        // A TIN type with no TIN, on a worker that has none: 422.
+        let other = worker(&app, &e, "grace@example.com").await;
+        let (s, body) = app
+            .request(
+                Method::PATCH,
+                &format!("/api/v1/workers/{other}/sensitive"),
+                &app.token,
+                Some(json!({ "tin_type": "ssn" })),
+            )
+            .await;
+        assert_eq!(s, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "tin_type");
+    }
+
+    #[tokio::test]
+    async fn custom_field_patch_keeps_others_and_round_trips() {
+        let app = TestApp::new().await;
+        let e = employer(&app).await;
+        let (s, badge) = app
+            .post(
+                "/api/v1/custom-fields",
+                json!({ "entity": "worker", "key": "badge", "label": "Badge", "field_type": "text" }),
+            )
+            .await;
+        assert_eq!(s, 201, "{badge}");
+        let (s, shirt) = app
+            .post(
+                "/api/v1/custom-fields",
+                json!({ "entity": "worker", "key": "shirt", "label": "Shirt", "field_type": "text" }),
+            )
+            .await;
+        assert_eq!(s, 201, "{shirt}");
+        let shirt_id = shirt["id"].as_str().unwrap().to_string();
+        let mut body = employee_body(&e);
+        body["custom_fields"] = json!({ "badge": "A1", "shirt": "M" });
+        let (s, created) = app.post("/api/v1/workers", body).await;
+        assert_eq!(s, 201, "{created}");
+        let path = format!("/api/v1/workers/{}", created["id"].as_str().unwrap());
+
+        // One key changes; the other stays.
+        let (s, body) = app
+            .patch(&path, json!({ "custom_fields": { "shirt": "L" } }))
+            .await;
+        assert_eq!(s, 200, "{body}");
+        assert_eq!(
+            body["custom_fields"],
+            json!({ "badge": "A1", "shirt": "L" })
+        );
+
+        // Deactivate shirt, then GET-then-PATCH the same values: 200.
+        let (s, body) = app
+            .patch(
+                &format!("/api/v1/custom-fields/{shirt_id}"),
+                json!({ "active": false }),
+            )
+            .await;
+        assert_eq!(s, 200, "{body}");
+        let (s, got) = app.get(&path).await;
+        assert_eq!(s, 200, "{got}");
+        let (s, body) = app
+            .patch(
+                &path,
+                json!({ "custom_fields": { "badge": "B2", "shirt": got["custom_fields"]["shirt"] } }),
+            )
+            .await;
+        assert_eq!(s, 200, "{body}");
+        assert_eq!(body["custom_fields"]["badge"], "B2");
+        assert_eq!(body["custom_fields"]["shirt"], "L");
+
+        // Changing the inactive field is rejected.
+        let (s, body) = app
+            .patch(&path, json!({ "custom_fields": { "shirt": "XL" } }))
+            .await;
+        assert_eq!(s, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "custom_fields.shirt");
     }
 
     #[tokio::test]
