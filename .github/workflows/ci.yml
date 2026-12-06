@@ -3,6 +3,8 @@ name: CI
 
 on:
   pull_request:
+    # labeled/unlabeled so adding 'skip-changelog' re-runs the changelog check.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 
@@ -22,7 +24,7 @@ jobs:
     name: Rust (format, lint, test)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -38,7 +40,7 @@ jobs:
     name: Rust minimum version (1.94)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.94
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --locked
@@ -50,11 +52,11 @@ jobs:
       run:
         working-directory: apps/web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: apps/web/package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -65,15 +67,25 @@ jobs:
   version:
     name: Version and changelog
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Versions agree and changelog has the release
         run: scripts/check-version.sh
       - name: Changelog updated
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-changelog')
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
+          # Read labels live (not from the event payload) so a re-run sees labels added later.
+          if gh api "repos/${{ github.repository }}/issues/$PR/labels" --jq '.[].name' | grep -qx skip-changelog; then
+            echo "skip-changelog label set; not checking CHANGELOG.md"; exit 0
+          fi
           if git diff --quiet "origin/${{ github.base_ref }}...HEAD" -- CHANGELOG.md; then
             echo "::error::Add a line under '## [Unreleased]' in CHANGELOG.md, or label the PR 'skip-changelog'."
             exit 1
@@ -83,7 +95,7 @@ jobs:
     name: Dependency audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
