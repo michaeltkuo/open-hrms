@@ -25,6 +25,10 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Bulk import of workers from CSV with a dry run, per-row errors, duplicate detection, saved column mappings and a built-in profile for a Patriot employee export (unverified; check against your own file) (`/imports/workers`) (WP-207).
 - Pay schedules (weekly, biweekly, semi-monthly, monthly) and generated pay periods with pay dates (`/pay-schedules`) (WP-301).
 - Overtime engine: weekly overtime after 40 hours using the FLSA regular rate, so flat per-event pay and bonuses raise the overtime rate, with a plain-language explanation of each calculation (WP-307).
+- Scheduling: events (a wedding, a shoot) with shifts by role and location, draft and publish, assign workers, and "my shifts" for each worker (`/events`, `/shifts`, `/me/shifts`) (WP-302).
+- Time clock: clock in and out, paid and unpaid breaks, missed-punch entries and edits that need a reason and keep their history, and flags for missed punches, long shifts and early or late clock-ins against the schedule (`/me/clock`, `/time-entries`) (WP-305).
+- Contractor work logs: contractors log work (hours or a quantity such as images edited) for approval before payment (`/work-logs`) (WP-308).
+- Time off: types (PTO, sick, unpaid), policies with accrual per hour worked, per pay period or as an annual grant, caps and carryover, a balance ledger with adjustments, and holidays including the US federal list (`/time-off/...`, `/holidays`) (WP-401).
 - Pending agent actions: when an AI agent approves a personnel action, the approval waits as a pending action (HTTP 202) until a person with the right permission approves or rejects it (`/pending-actions`). Approvers are notified (WP-208).
 - Document templates with merge fields (worker name, role, pay, start date, …), a W-2 offer letter and a 1099 contractor agreement to start from, and a preview (`/templates`) (WP-209).
 

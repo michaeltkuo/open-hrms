@@ -83,13 +83,13 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 |---|---|---|---|
 | WP-300 | Scaffold: design, permissions, stubs, time helpers, webhook emit | — | ✅ |
 | [WP-301](work-packages/WP-301-pay-periods.md) | Pay schedules + periods | — | ✅ |
-| [WP-302](work-packages/WP-302-scheduling.md) | Events, shifts, assignments | — | ⬜ |
+| [WP-302](work-packages/WP-302-scheduling.md) | Events, shifts, assignments | — | ✅ |
 | [WP-303](work-packages/WP-303-shift-board.md) | Shift board: claim, request, drop, swap, contractor gig offers | 302 | ⬜ |
 | [WP-304](work-packages/WP-304-conflicts.md) | Conflict + minor-worker checks | 302 | ⬜ |
-| [WP-305](work-packages/WP-305-time-entries.md) | Time clock + entries | — | ⬜ |
+| [WP-305](work-packages/WP-305-time-entries.md) | Time clock + entries | — | ✅ |
 | [WP-306](work-packages/WP-306-timesheets.md) | Timesheets per pay period | 301, 305 | ⬜ |
 | [WP-307](work-packages/WP-307-overtime.md) | Overtime + regular-rate engine (pure) | — | ✅ |
-| [WP-308](work-packages/WP-308-work-logs.md) | Contractor work logs | — | ⬜ |
+| [WP-308](work-packages/WP-308-work-logs.md) | Contractor work logs | — | ✅ |
 | [WP-309](work-packages/WP-309-webhooks.md) | Webhooks: subscriptions + signed delivery | 300 | ⬜ |
 | [WP-310](work-packages/WP-310-mcp-v03.md) | MCP tools v0.3 | 301–309 | ⬜ |
 | [WP-311](work-packages/WP-311-schedule.md) | Web: scheduling + shift board | 302–304 | ⬜ |
@@ -100,7 +100,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 
 | WP | Title | Depends on | Status |
 |---|---|---|---|
-| [WP-401](work-packages/WP-401-time-off.md) | Time off: types, policies, holidays, balances, accrual | — | ⬜ |
+| [WP-401](work-packages/WP-401-time-off.md) | Time off: types, policies, holidays, balances, accrual | — | ✅ |
 | [WP-402](work-packages/WP-402-time-off-requests.md) | Time-off requests + approvals | 401 | ⬜ |
 | [WP-403](work-packages/WP-403-pay-calc.md) | Pay calculation engine (pure) | 307 | ⬜ |
 | [WP-404](work-packages/WP-404-pay-runs.md) | Pay runs: build, review, lock, retro | 301, 306, 308, 403, 405 | ⬜ |
