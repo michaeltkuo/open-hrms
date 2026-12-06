@@ -35,7 +35,7 @@ Do these before real people's data goes in. WP-110 and WP-111 come first.
 | WP-110 | SQLite write concurrency: `busy_timeout`, `BEGIN IMMEDIATE` for write transactions, concurrency test (2–16 parallel writers, zero 500s) | F1 | PLT-3 | 1 | — | ✅ |
 | [WP-111](work-packages/WP-111-agent-guards.md) | Agent tokens enforced in core: no sensitive reads, can't mint `user` tokens or create users; `POST /users` checks worker exists and one user per worker | F2, F3 | PPL-6, §7 human approval | 1 | — | ✅ |
 | [WP-112](work-packages/WP-112-worker-lifecycle.md) | Worker lifecycle integrity: create as `candidate` only (UI and API); allow-list of changes per action type; state preconditions (hire/rehire/terminate/leave); manager cycle check; full rules at approval; cancel/revoke approved-but-unapplied actions; a new action supersedes stale future ones | F4, F5, F6 | PPL-8, PPL-9, WP-104 | 2 | 110 | ✅ |
-| [WP-113](work-packages/WP-113-safe-updates.md) | Safe partial updates: merge custom_fields (explicit null deletes), keep values of deactivated fields, explicit sensitive-field PATCH, `double_option` on `UpdateDepartment`, reject inactive or other-employer references | F7–F10 | ORG-3, ORG-5, PPL-6 | 2 | 110 | ⬜ |
+| [WP-113](work-packages/WP-113-safe-updates.md) | Safe partial updates: merge custom_fields (explicit null deletes), keep values of deactivated fields, explicit sensitive-field PATCH, `double_option` on `UpdateDepartment`, reject inactive or other-employer references | F7–F10 | ORG-3, ORG-5, PPL-6 | 2 | 110 | ✅ |
 | WP-114 ([a](work-packages/WP-114a-input-validation.md), [b](work-packages/WP-114b-errors-pagination.md)) | Validation and errors: `deny_unknown_fields` on all inputs, one JSON error shape (no SQL text), the F12 gaps, pagination on `/workers`, `/personnel-actions`, `/audit` | F12–F14, F16 | — | 3 | 112, 113 | ⬜ |
 | [WP-115](work-packages/WP-115-web-hardening.md) | Web UI: personnel actions (request / approve / reject / cancel / history on the worker page), edit forms for roles, departments, employers and locations, "Contracting entity" label for contractors, check the Locations form reset | F15 | PPL-8, ROL-1, ORG-1–3 | 3 | 112 | ✅ |
 | WP-116 | `hrms init` refuses an initialized data dir; login email unique (or org-scoped login) | F11 | — | 1 | — | merged into WP-111 |
@@ -52,7 +52,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | [WP-201](work-packages/WP-201-rules.md) | Rules tables: federal, FL, GA | A | 200 | ⬜ |
 | [WP-202](work-packages/WP-202-notifications.md) | Notifications + email delivery | A | 200 | ⬜ |
 | [WP-203](work-packages/WP-203-accounts.md) | Accounts: invites, reset, sessions, rate limit, logout | A | 200, 114b | ⬜ |
-| [WP-204](work-packages/WP-204-signatures.md) | E-signature records | A | 200 | ⬜ |
+| [WP-204](work-packages/WP-204-signatures.md) | E-signature records | A | 200 | ✅ |
 | [WP-205](work-packages/WP-205-agreements.md) | Compensation agreements (incl. per-unit, commission) | A | 200 | ⬜ |
 | [WP-206](work-packages/WP-206-documents.md) | Document store, confidential files | B | 204 | ⬜ |
 | [WP-207](work-packages/WP-207-import.md) | Bulk CSV import (Patriot profile) | B | 200 | ⬜ |
@@ -68,6 +68,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | WP-217 | Integration: hourly loop also expires offers and sends onboarding reminders; end-to-end smoke test (offer → accept → onboard) | F | all | ⬜ |
 
 ### Deferred from the trial (not in v0.1.1)
+- A work location under an inactive legal employer can't be edited at all, not even deactivated (WP-113 check is too broad).
 - Employees may edit only custom fields marked employee-editable (F16): add with the v0.2 portal or v0.5 permissions.
 - Investigator role has no access until HR cases (v0.5).
 - Manager scoping to their own reports (PLT-2, v0.5).

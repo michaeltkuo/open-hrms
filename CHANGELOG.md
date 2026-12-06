@@ -16,6 +16,9 @@ Each entry names the work package (WP) that delivered it; specs are in
 ### Changed
 - Dependencies: argon2 0.6 (password hashing) and chacha20poly1305 0.11 (field encryption). Existing password hashes and encrypted fields still work; tests now check data written by v0.1.0.
 
+### Added
+- E-signature records: consent, typed name, timestamp, IP, browser and a SHA-256 hash of the exact document, with a printable certificate (WP-204).
+
 ### Security
 - Agent tokens can no longer read or write sensitive data (TIN, date of birth, bank), create tokens, or create users, even for their own worker record (WP-111).
 - A user can only be linked to an existing worker in the same organization, and only one user per worker. Emails are unique across organizations, and login ignores case (WP-111).
@@ -32,7 +35,12 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Approved actions that haven't taken effect yet can be cancelled by an approver. An action that can no longer apply on its date ends as `failed` with the reason, instead of retrying every hour (WP-112).
 - Employees can read their own personnel action history (WP-112).
 
+- Editing a worker's custom fields changes only the fields you send; deactivated fields keep their values (WP-113).
+- Sensitive data is updated field by field (`PATCH /workers/{id}/sensitive`; `PUT` now merges too), so updating a bank account can't erase an SSN (WP-113).
+- Transfers and new records refuse inactive employers, locations and departments, a location from another employer, a terminated manager, and reporting cycles (WP-113).
+
 ### Fixed
+- Departments: sending `null` now clears the parent or code, and a department can't be active under an inactive parent (WP-113).
 - `POST /personnel-actions/{id}/approve` accepts an empty body (WP-112).
 - Parallel writes no longer fail with "database is locked" (HTTP 500). Writers now wait for each other, and a test runs 16 writers at once (WP-110).
 - `hrms init` refuses a data directory that already holds an organization (WP-111).
