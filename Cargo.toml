@@ -23,7 +23,7 @@ tokio = { version = "1", features = ["full"] }
 sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "chrono", "uuid", "migrate"] }
 axum = "0.8"
 tower = "0.5"
-tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
+tower-http = { version = "0.7", features = ["fs", "cors", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4", features = ["derive", "env"] }
