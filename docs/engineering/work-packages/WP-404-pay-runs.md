@@ -43,3 +43,14 @@ back-dated agreement version; worker sees own only after lock.
 
 ## Done when
 `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` pass.
+
+## Notes from merged work (read before starting)
+- `pay_inputs::InputKind` (WP-405, stored form) and `pay_calc::InputKind` (WP-403, calculation form) are different types.
+  Map one to the other in `pay_runs.rs`: CommissionSale{basis, revenue} → `pay_calc::InputKind::CommissionSale{base: basis, role_id: None}`
+  with amount = revenue; Units{role_id, quantity} → Units{role_id, quantity}; Bonus{discretionary} → Bonus{non_discretionary: !discretionary};
+  Reimbursement → Reimbursement; Adjustment → Adjustment.
+- Lock time entries with `timesheets::lock_in_tx(tx, actor, ids)` (it takes the actor). Mark work logs paid with
+  `work_logs::mark_paid_in_tx` only from contractor payments (WP-407), not from the pay run.
+- Holidays are paid as an 8-hour day by the engine; time off comes from `time_off_requests::approved_minutes_in_range`.
+- Call the store's transactional helpers on the same transaction; the in-memory test store has one connection, so calling a
+  service that opens its own transaction while yours is open deadlocks.
