@@ -73,5 +73,60 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 - Investigator role has no access until HR cases (v0.5).
 - Manager scoping to their own reports (PLT-2, v0.5).
 
-## v0.3+
-See PRD §11.
+## v0.3–v0.5 (built in parallel)
+
+Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon as their dependencies are merged.
+
+### v0.3 Scheduling & time
+
+| WP | Title | Depends on | Status |
+|---|---|---|---|
+| WP-300 | Scaffold: design, permissions, stubs, time helpers, webhook emit | — | ✅ |
+| [WP-301](work-packages/WP-301-pay-periods.md) | Pay schedules + periods | — | ⬜ |
+| [WP-302](work-packages/WP-302-scheduling.md) | Events, shifts, assignments | — | ⬜ |
+| WP-303 | Shift board: claim, request, drop, swap, contractor gig offers | 302 | ⬜ |
+| WP-304 | Conflict + minor-worker checks | 302 | ⬜ |
+| [WP-305](work-packages/WP-305-time-entries.md) | Time clock + entries | — | ⬜ |
+| WP-306 | Timesheets per pay period | 301, 305 | ⬜ |
+| [WP-307](work-packages/WP-307-overtime.md) | Overtime + regular-rate engine (pure) | — | ⬜ |
+| [WP-308](work-packages/WP-308-work-logs.md) | Contractor work logs | — | ⬜ |
+| [WP-309](work-packages/WP-309-webhooks.md) | Webhooks: subscriptions + signed delivery | 300 | ⬜ |
+| WP-310 | MCP tools v0.3 | 301–309 | ⬜ |
+| WP-311 | Web: scheduling + shift board | 302–304 | ⬜ |
+| WP-312 | Web: time, timesheets, work logs, pay schedules, webhooks | 301, 305–309 | ⬜ |
+| WP-313 | Portal: my shifts, board, clock, work logs | 302–308 | ⬜ |
+
+### v0.4 Pay & year-end
+
+| WP | Title | Depends on | Status |
+|---|---|---|---|
+| [WP-401](work-packages/WP-401-time-off.md) | Time off: types, policies, holidays, balances, accrual | — | ⬜ |
+| WP-402 | Time-off requests + approvals | 401 | ⬜ |
+| WP-403 | Pay calculation engine (pure) | 307 | ⬜ |
+| WP-404 | Pay runs: build, review, lock, retro | 301, 306, 308, 403, 405 | ⬜ |
+| [WP-405](work-packages/WP-405-pay-inputs.md) | Pay inputs: commission sales, units, extras | — | ⬜ |
+| WP-406 | Export profiles + pay-entry worksheet | 404 | ⬜ |
+| [WP-407](work-packages/WP-407-contractor-payments.md) | Contractor payments | — | ⬜ |
+| WP-408 | Year-end center + 1099-NEC export | 404, 407 | ⬜ |
+| WP-409 | MCP tools v0.4 | 401–408 | ⬜ |
+| WP-411 | Web: time off | 401, 402 | ⬜ |
+| WP-412 | Web: pay runs, inputs, exports, contractor payments, year-end | 404–408 | ⬜ |
+| WP-413 | Portal: time off, pay and tax documents | 401–408 | ⬜ |
+
+### v0.5 People management
+
+| WP | Title | Depends on | Status |
+|---|---|---|---|
+| [WP-501](work-packages/WP-501-feedback.md) | Feedback, 1:1s, goals | — | ⬜ |
+| [WP-502](work-packages/WP-502-corrective.md) | Corrective actions / PIPs | — | ⬜ |
+| [WP-503](work-packages/WP-503-cases.md) | HR cases | — | ⬜ |
+| [WP-504](work-packages/WP-504-training.md) | Training + certifications | — | ⬜ |
+| [WP-505](work-packages/WP-505-offboarding.md) | Offboarding | — | ⬜ |
+| WP-506 | Reports + audit export | 404 | ⬜ |
+| WP-507 | Compliance dashboard | 211, 504 | ⬜ |
+| [WP-508](work-packages/WP-508-terminology.md) | Terminology + starter kits | — | ⬜ |
+| WP-509 | Scoped permissions (PLT-2) | last | ⬜ |
+| WP-510 | MCP tools v0.5 | 501–508 | ⬜ |
+| WP-511 | Web: people management | 501–505 | ⬜ |
+| WP-512 | Web: reports, compliance, terminology | 506–508 | ⬜ |
+| WP-513 | Portal: feedback, goals, training, cases, offboarding | 501–505 | ⬜ |
