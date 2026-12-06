@@ -612,6 +612,21 @@ mod tests {
             w,
             vec![Warning::BelowMinimumWage {
                 line: 0,
+                minimum: Cents(1400)
+            }]
+        );
+        // Georgia follows the federal rate.
+        let ga = warnings(
+            WorkerType::Employee,
+            Some(FlsaStatus::NonExempt),
+            &[line(PayBasis::Hourly, 700)],
+            "GA",
+            day(),
+        );
+        assert_eq!(
+            ga,
+            vec![Warning::BelowMinimumWage {
+                line: 0,
                 minimum: Cents(725)
             }]
         );
