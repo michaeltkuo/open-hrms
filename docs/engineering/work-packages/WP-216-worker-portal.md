@@ -21,7 +21,9 @@ WP-206 (own documents), WP-205 (own agreement), personnel action history (WP-112
 ## Portal (signed in; any role)
 - `/me` **MyHomePage**: greeting from `GET /me/worker`; cards linking to onboarding (open task count), policies to
   acknowledge, documents; current agreement summary (`GET /workers/{id}/agreements/current`, hide on 404/403);
-  personnel action history (`GET /workers/{id}/history`).
+  personnel action history (`GET /workers/{id}/history`). A "More" list links to the later portal pages (they may still be
+  stubs): `/me/shifts`, `/me/clock`, `/me/timesheet`, `/me/work-logs`, `/me/time-off`, `/me/pay`, `/me/growth`,
+  `/me/training`, `/me/cases`, `/me/offboarding`.
 - `/me/onboarding` **MyOnboardingPage**: my tasks (`GET /me/onboarding`); worker form tasks open a generic form rendered
   from `GET /forms` (text/date/choice/money/integer/bool; Ssn fields not used) with the attestation checkbox; upload
   tasks upload a document (`POST /documents` for my worker id, category by task key: i9→i9, w9/w4/g4→tax_form,
