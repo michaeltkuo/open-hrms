@@ -10,6 +10,7 @@ import { DepartmentsPage } from "./pages/DepartmentsPage";
 import { WorkersPage } from "./pages/WorkersPage";
 import { WorkerDetailPage } from "./pages/WorkerDetailPage";
 import { CustomFieldsPage } from "./pages/CustomFieldsPage";
+import { PersonnelActionsPage } from "./pages/PersonnelActionsPage";
 
 /**
  * Routes. Each work package adds its page here and a link in `components/Layout.tsx` NAV.
@@ -27,6 +28,7 @@ export function App() {
         <Route path="/departments" element={<DepartmentsPage />} />
         <Route path="/workers" element={<WorkersPage />} />
         <Route path="/workers/:id" element={<WorkerDetailPage />} />
+        <Route path="/personnel-actions" element={<PersonnelActionsPage />} />
         <Route path="/custom-fields" element={<CustomFieldsPage />} />
       </Route>
     </Routes>

@@ -63,7 +63,7 @@ export function WorkersPage() {
     mutationFn: () => {
       const isEmployee = form.worker_type === "employee";
       // Workers start as candidates; the server refuses any other status (WP-112). Activation is a hire action.
-      const body: Omit<NewWorker, "status"> = {
+      const body: NewWorker = {
         legal_first_name: form.legal_first_name,
         legal_middle_name: form.legal_middle_name || null,
         legal_last_name: form.legal_last_name,
@@ -155,7 +155,7 @@ export function WorkersPage() {
               <option value="contractor">Contractor</option>
             </select>
           </Field>
-          <Field label="Legal employer" error={err?.field("legal_employer_id")}>
+          <Field label={form.worker_type === "contractor" ? "Contracting entity" : "Legal employer"} error={err?.field("legal_employer_id")}>
             <select value={employerId} onChange={(e) => setForm({ ...form, legal_employer_id: e.target.value })}>
               {(employers.data ?? []).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
             </select>

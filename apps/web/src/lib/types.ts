@@ -174,7 +174,6 @@ export interface NewWorker {
   address?: Address | null;
   custom_fields?: Record<string, unknown>;
   worker_type: WorkerType;
-  status: WorkerStatus;
   legal_employer_id: Uuid;
   home_location_id?: Uuid | null;
   department_id?: Uuid | null;
@@ -246,5 +245,99 @@ export interface UpdateCustomFieldDef {
   required?: boolean;
   help_text?: string | null;
   position?: number;
+  active?: boolean;
+}
+
+// ---- WP-115: personnel actions, employment change, edit bodies (mirrors crates/core) ----
+
+export type ActionType =
+  | "hire"
+  | "rehire"
+  | "pay_change"
+  | "role_change"
+  | "promotion"
+  | "transfer"
+  | "manager_change"
+  | "type_change"
+  | "leave_start"
+  | "leave_return"
+  | "termination"
+  | "profile_change";
+
+export type ActionStatus = "pending" | "approved" | "rejected" | "applied" | "cancelled" | "failed";
+
+/**
+ * Employment fields an action may set (crates/core/src/workers.rs `EmploymentChange`).
+ * Absent means unchanged; `null` clears a nullable field.
+ */
+export interface EmploymentChange {
+  worker_type?: WorkerType;
+  status?: WorkerStatus;
+  legal_employer_id?: Uuid;
+  home_location_id?: Uuid | null;
+  department_id?: Uuid | null;
+  manager_id?: Uuid | null;
+  flsa_status?: FlsaStatus | null;
+  contractor_entity?: ContractorEntity | null;
+  business_name?: string | null;
+  /** "YYYY-MM-DD" */
+  start_date?: string | null;
+  /** "YYYY-MM-DD" */
+  end_date?: string | null;
+}
+
+/** The names of `EmploymentChange` fields. */
+export type ChangeField = keyof EmploymentChange;
+
+/** A dated, approved employment change (GET /personnel-actions, GET /workers/{id}/history). */
+export interface PersonnelAction {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  action_type: ActionType;
+  /** "YYYY-MM-DD" */
+  effective_date: string;
+  reason_code: string;
+  notes: string | null;
+  change: EmploymentChange;
+  status: ActionStatus;
+  requested_by: Uuid;
+  approved_by: Uuid | null;
+  decided_at: string | null;
+  applied_at: string | null;
+  decision_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /personnel-actions body. */
+export interface NewPersonnelAction {
+  worker_id: Uuid;
+  action_type: ActionType;
+  /** "YYYY-MM-DD" */
+  effective_date: string;
+  reason_code: string;
+  notes?: string | null;
+  change: EmploymentChange;
+}
+
+/** Body for POST /personnel-actions/{id}/reject (note required); approve takes an optional note. */
+export interface DecisionInput {
+  decision_note?: string | null;
+}
+
+/** PATCH /legal-employers/{id} body. Omit to leave unchanged; null clears `ein`. */
+export interface UpdateLegalEmployer {
+  name?: string;
+  ein?: string | null;
+  address?: Address;
+  active?: boolean;
+}
+
+/** PATCH /work-locations/{id} body. */
+export interface UpdateWorkLocation {
+  name?: string;
+  address?: Address;
+  time_zone?: string;
   active?: boolean;
 }

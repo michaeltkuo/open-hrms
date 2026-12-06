@@ -1,11 +1,30 @@
-/** Worker detail: profile (PATCH), read-only employment summary, and a hidden sensitive-data panel. */
+/** Worker detail: profile (PATCH), employment summary, personnel action history and request form, and a hidden sensitive-data panel. */
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, api, get, patch } from "../lib/api";
-import type { Address, LegalEmployer, SensitiveData, TinType, UpdateWorkerProfile, Worker, WorkLocation } from "../lib/types";
+import { ApiError, api, get, patch, post } from "../lib/api";
+import type {
+  ActionType,
+  Address,
+  ChangeField,
+  ContractorEntity,
+  Department,
+  EmploymentChange,
+  FlsaStatus,
+  LegalEmployer,
+  NewPersonnelAction,
+  PersonnelAction,
+  SensitiveData,
+  TinType,
+  UpdateWorkerProfile,
+  Worker,
+  WorkerStatus,
+  WorkerType,
+  WorkLocation,
+} from "../lib/types";
 import { ErrorBanner, Field, PageHeader, US_STATES } from "../components/ui";
 import { workerName } from "./WorkersPage";
+import { ACTION_LABELS, ACTION_TYPES, ActionsTable, ALLOWED_FIELDS, DEFAULT_STATUS } from "./PersonnelActionsPage";
 
 const words = (s: string) => s.replace(/_/g, " ");
 const orNull = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -30,7 +49,7 @@ export function WorkerDetailPage() {
         <dl className="summary">
           <dt>Type</dt><dd>{words(w.worker_type)}</dd>
           <dt>Status</dt><dd>{words(w.status)}</dd>
-          <dt>Legal employer</dt><dd>{employer}</dd>
+          <dt>{w.worker_type === "contractor" ? "Contracting entity" : "Legal employer"}</dt><dd>{employer}</dd>
           <dt>Home location</dt><dd>{location}</dd>
           {w.worker_type === "employee" ? (
             <><dt>FLSA status</dt><dd>{w.flsa_status ? words(w.flsa_status) : "—"}</dd></>
@@ -44,13 +63,271 @@ export function WorkerDetailPage() {
           <dt>End date</dt><dd>{w.end_date ?? "—"}</dd>
           <dt>TIN (last 4)</dt><dd>{w.tin_last4 ? `•••• ${w.tin_last4}` : "—"}</dd>
         </dl>
-        <p className="muted">Status and employment changes are made through personnel actions, not on this page.</p>
+        <p className="muted">
+          Status and employment changes are requested with the form below. They take effect on their effective date once
+          approved. All requests are listed under <Link to="/personnel-actions">Personnel actions</Link>.
+        </p>
       </div>
+
+      <HistoryCard workerId={w.id} />
+      <RequestChangeForm worker={w} />
 
       {/* Keyed on updated_at so the form re-initializes from the server after each save. */}
       <ProfileForm key={w.updated_at} worker={w} />
       <SensitivePanel workerId={w.id} />
     </>
+  );
+}
+
+function HistoryCard({ workerId }: { workerId: string }) {
+  const history = useQuery({
+    queryKey: ["worker-history", workerId],
+    queryFn: () => get<PersonnelAction[]>(`/workers/${workerId}/history`),
+  });
+  return (
+    <div className="card">
+      <h2>History</h2>
+      <ErrorBanner error={history.error} />
+      <ActionsTable rows={history.data ?? []} empty="No personnel actions for this worker yet." />
+    </div>
+  );
+}
+
+/** Empty choice for an optional select: leave the current value alone. */
+const KEEP = "";
+/** Choice that clears a nullable field (sent as null). */
+const CLEAR = "__clear__";
+
+const LABEL_FOR: Record<ChangeField, string> = {
+  status: "Status",
+  start_date: "Start date",
+  end_date: "End date",
+  worker_type: "Worker type",
+  legal_employer_id: "Legal employer",
+  home_location_id: "Home location",
+  department_id: "Department",
+  manager_id: "Manager",
+  flsa_status: "FLSA status",
+  contractor_entity: "Contractor is",
+  business_name: "Business name",
+};
+
+const WORKER_STATUSES: WorkerStatus[] = ["candidate", "onboarding", "active", "inactive", "terminated"];
+const REASON_SUGGESTIONS = ["new_hire", "merit", "promotion", "relocation", "transfer", "voluntary_resignation", "leave_of_absence", "return_from_leave"];
+
+type RequestForm = {
+  action_type: ActionType;
+  effective_date: string;
+  reason_code: string;
+  notes: string;
+  status: string;
+  start_date: string;
+  end_date: string;
+  worker_type: WorkerType;
+  legal_employer_id: string;
+  home_location_id: string;
+  department_id: string;
+  manager_id: string;
+  flsa_status: string;
+  contractor_entity: string;
+  business_name: string;
+};
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+/** A fresh form for `type`. Status and worker type start from the defaults for that action. */
+function initialForm(w: Worker, type: ActionType, keep?: Pick<RequestForm, "effective_date" | "reason_code" | "notes">): RequestForm {
+  return {
+    action_type: type,
+    effective_date: keep?.effective_date ?? today(),
+    reason_code: keep?.reason_code ?? "",
+    notes: keep?.notes ?? "",
+    status: DEFAULT_STATUS[type] ?? w.status,
+    start_date: "",
+    end_date: "",
+    worker_type: w.worker_type,
+    legal_employer_id: KEEP,
+    home_location_id: KEEP,
+    department_id: KEEP,
+    manager_id: KEEP,
+    flsa_status: KEEP,
+    contractor_entity: KEEP,
+    business_name: "",
+  };
+}
+
+/** Builds the `change` for the chosen type. Only fields that type allows are sent, and only when set. */
+function buildChange(f: RequestForm): EmploymentChange {
+  const allowed = ALLOWED_FIELDS[f.action_type];
+  const has = (k: ChangeField) => allowed.includes(k);
+  const c: EmploymentChange = {};
+  if (has("status")) c.status = f.status as WorkerStatus;
+  if (has("worker_type")) c.worker_type = f.worker_type;
+  if (has("start_date") && f.start_date) c.start_date = f.start_date;
+  // A rehire clears end_date on the server; a termination sets it.
+  if (has("end_date") && f.action_type === "termination" && f.end_date) c.end_date = f.end_date;
+  if (has("legal_employer_id") && f.legal_employer_id) c.legal_employer_id = f.legal_employer_id;
+  const home = nullable<string>(f.home_location_id);
+  if (has("home_location_id") && home !== undefined) c.home_location_id = home;
+  const dept = nullable<string>(f.department_id);
+  if (has("department_id") && dept !== undefined) c.department_id = dept;
+  const mgr = nullable<string>(f.manager_id);
+  if (has("manager_id") && mgr !== undefined) c.manager_id = mgr;
+  const flsa = nullable<FlsaStatus>(f.flsa_status);
+  if (has("flsa_status") && flsa !== undefined) c.flsa_status = flsa;
+  const entity = nullable<ContractorEntity>(f.contractor_entity);
+  if (has("contractor_entity") && entity !== undefined) c.contractor_entity = entity;
+  if (has("business_name") && f.business_name.trim() !== "") c.business_name = f.business_name.trim();
+  return c;
+}
+
+/** KEEP → undefined (omit), CLEAR → null, otherwise the value. */
+function nullable<T extends string>(v: string): T | null | undefined {
+  if (v === KEEP) return undefined;
+  return v === CLEAR ? null : (v as T);
+}
+
+function RequestChangeForm({ worker: w }: { worker: Worker }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState<RequestForm>(() => initialForm(w, "role_change"));
+  const employers = useQuery({ queryKey: ["legal-employers"], queryFn: () => get<LegalEmployer[]>("/legal-employers") });
+  const locations = useQuery({ queryKey: ["work-locations"], queryFn: () => get<WorkLocation[]>("/work-locations") });
+  const departments = useQuery({ queryKey: ["departments"], queryFn: () => get<Department[]>("/departments") });
+  const workers = useQuery({ queryKey: ["workers"], queryFn: () => get<Worker[]>("/workers") });
+
+  const allowed = ALLOWED_FIELDS[form.action_type];
+  const has = (k: ChangeField) => allowed.includes(k);
+  // The worker type after this change: the form's choice when it is shown, otherwise the current one.
+  const shownType = has("worker_type") ? form.worker_type : w.worker_type;
+  const isContractor = shownType === "contractor";
+
+  const submit = useMutation({
+    mutationFn: () => {
+      const body: NewPersonnelAction = {
+        worker_id: w.id,
+        action_type: form.action_type,
+        effective_date: form.effective_date,
+        reason_code: form.reason_code.trim(),
+        notes: orNull(form.notes),
+        change: buildChange(form),
+      };
+      return post<PersonnelAction>("/personnel-actions", body);
+    },
+    onSuccess: () => {
+      setForm((f) => initialForm(w, f.action_type, { effective_date: today(), reason_code: "", notes: "" }));
+      qc.invalidateQueries({ queryKey: ["personnel-actions"] });
+      qc.invalidateQueries({ queryKey: ["worker-history", w.id] });
+    },
+  });
+
+  const err = submit.error instanceof ApiError ? submit.error : null;
+  const set = (patchForm: Partial<RequestForm>) => setForm({ ...form, ...patchForm });
+  const changeType = (t: ActionType) => setForm({ ...initialForm(w, t, form), action_type: t });
+
+  /** A select over an id list, with "keep" and "clear" choices. */
+  const optionalSelect = (field: "home_location_id" | "department_id" | "manager_id", options: { id: string; label: string }[]) => (
+    <Field label={LABEL_FOR[field]} error={err?.field(`change.${field}`)}>
+      <select value={form[field]} onChange={(e) => set({ [field]: e.target.value } as Partial<RequestForm>)}>
+        <option value={KEEP}>Keep current</option>
+        <option value={CLEAR}>Clear</option>
+        {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+      </select>
+    </Field>
+  );
+
+  return (
+    <form className="card form" onSubmit={(e) => { e.preventDefault(); submit.mutate(); }}>
+      <h2>Request a change</h2>
+      <ErrorBanner error={err} />
+      {submit.isSuccess && <small className="muted">Request submitted. It takes effect on its effective date once approved.</small>}
+      <div className="row">
+        <Field label="Action" error={err?.field("action_type")}>
+          <select value={form.action_type} onChange={(e) => changeType(e.target.value as ActionType)}>
+            {ACTION_TYPES.map((t) => <option key={t} value={t}>{ACTION_LABELS[t]}</option>)}
+          </select>
+        </Field>
+        <Field label="Effective date" error={err?.field("effective_date")}>
+          <input type="date" value={form.effective_date} onChange={(e) => set({ effective_date: e.target.value })} />
+        </Field>
+        <Field label="Reason code" error={err?.field("reason_code")}>
+          <input list="reason-codes" value={form.reason_code} onChange={(e) => set({ reason_code: e.target.value })} />
+          <datalist id="reason-codes">
+            {REASON_SUGGESTIONS.map((r) => <option key={r} value={r} />)}
+          </datalist>
+        </Field>
+      </div>
+
+      {has("status") && (
+        <Field label="Status" error={err?.field("change.status")}>
+          <select value={form.status} onChange={(e) => set({ status: e.target.value })}>
+            {WORKER_STATUSES.map((s) => <option key={s} value={s}>{words(s)}</option>)}
+          </select>
+        </Field>
+      )}
+      {(has("start_date") || form.action_type === "termination") && (
+        <div className="row">
+          {has("start_date") && (
+            <Field label="Start date" error={err?.field("change.start_date")}>
+              <input type="date" value={form.start_date} onChange={(e) => set({ start_date: e.target.value })} />
+            </Field>
+          )}
+          {form.action_type === "termination" && (
+            <Field label="End date (required)" error={err?.field("change.end_date")}>
+              <input type="date" value={form.end_date} onChange={(e) => set({ end_date: e.target.value })} />
+            </Field>
+          )}
+        </div>
+      )}
+      {has("worker_type") && (
+        <Field label="Worker type" error={err?.field("change.worker_type")}>
+          <select value={form.worker_type} onChange={(e) => set({ worker_type: e.target.value as WorkerType })}>
+            <option value="employee">Employee</option>
+            <option value="contractor">Contractor</option>
+          </select>
+        </Field>
+      )}
+      {has("legal_employer_id") && (
+        <Field label={isContractor ? "Contracting entity" : "Legal employer"} error={err?.field("change.legal_employer_id")}>
+          <select value={form.legal_employer_id} onChange={(e) => set({ legal_employer_id: e.target.value })}>
+            <option value={KEEP}>Keep current</option>
+            {(employers.data ?? []).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+          </select>
+        </Field>
+      )}
+      {has("home_location_id") && optionalSelect("home_location_id", (locations.data ?? []).map((l) => ({ id: l.id, label: l.name })))}
+      {has("department_id") && optionalSelect("department_id", (departments.data ?? []).map((d) => ({ id: d.id, label: d.name })))}
+      {has("manager_id") && optionalSelect("manager_id", (workers.data ?? []).filter((m) => m.id !== w.id).map((m) => ({ id: m.id, label: workerName(m) })))}
+      {has("flsa_status") && (
+        <Field label="FLSA status" error={err?.field("change.flsa_status")}>
+          <select value={form.flsa_status} onChange={(e) => set({ flsa_status: e.target.value })}>
+            <option value={KEEP}>Keep current</option>
+            <option value={CLEAR}>Clear</option>
+            <option value="non_exempt">Non-exempt</option>
+            <option value="exempt">Exempt</option>
+          </select>
+        </Field>
+      )}
+      {has("contractor_entity") && (
+        <Field label="Contractor is" error={err?.field("change.contractor_entity")}>
+          <select value={form.contractor_entity} onChange={(e) => set({ contractor_entity: e.target.value })}>
+            <option value={KEEP}>Keep current</option>
+            <option value={CLEAR}>Clear</option>
+            <option value="individual">An individual</option>
+            <option value="business">A business</option>
+          </select>
+        </Field>
+      )}
+      {has("business_name") && (
+        <Field label="Business name" error={err?.field("change.business_name")}>
+          <input value={form.business_name} onChange={(e) => set({ business_name: e.target.value })} />
+        </Field>
+      )}
+
+      <Field label="Notes (optional)" error={err?.field("notes")}>
+        <textarea rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} />
+      </Field>
+      <button type="submit" disabled={submit.isPending}>Submit request</button>
+    </form>
   );
 }
 

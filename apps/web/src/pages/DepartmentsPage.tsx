@@ -1,8 +1,8 @@
-/** Departments: a tree by parent, with a create form. Pattern from EmployersPage. */
+/** Departments: a tree by parent, with create and edit forms. Pattern from EmployersPage. */
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, patch, post } from "../lib/api";
-import type { Department, NewDepartment } from "../lib/types";
+import type { Department, NewDepartment, UpdateDepartment } from "../lib/types";
 import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
 
 type Row = { dept: Department; depth: number };
@@ -29,6 +29,21 @@ function flattenTree(depts: Department[]): Row[] {
 }
 
 const emptyForm = { name: "", code: "", parent_id: "" };
+type Form = typeof emptyForm;
+
+/** The form state for an existing department. */
+const formFrom = (d: Department): Form => ({ name: d.name, code: d.code ?? "", parent_id: d.parent_id ?? "" });
+
+/** Only the fields that differ from the saved department. Cleared code or parent is sent as null. */
+function changedFields(orig: Department, f: Form): UpdateDepartment {
+  const body: UpdateDepartment = {};
+  if (f.name !== orig.name) body.name = f.name;
+  const code = f.code.trim() === "" ? null : f.code;
+  if (code !== orig.code) body.code = code;
+  const parent = f.parent_id === "" ? null : f.parent_id;
+  if (parent !== orig.parent_id) body.parent_id = parent;
+  return body;
+}
 
 export function DepartmentsPage() {
   const qc = useQueryClient();
@@ -36,9 +51,19 @@ export function DepartmentsPage() {
     queryKey: ["departments"],
     queryFn: () => get<Department[]>("/departments?include_inactive=true"),
   });
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState<Form>(emptyForm);
+  const [editing, setEditing] = useState<Department | null>(null);
   const rows = useMemo(() => flattenTree(list.data ?? []), [list.data]);
   const nameOf = (id: string | null) => list.data?.find((d) => d.id === id)?.name ?? "—";
+
+  const cancelEdit = () => {
+    setEditing(null);
+    setForm(emptyForm);
+  };
+  const startEdit = (d: Department) => {
+    setEditing(d);
+    setForm(formFrom(d));
+  };
 
   const create = useMutation({
     mutationFn: () => {
@@ -54,12 +79,25 @@ export function DepartmentsPage() {
       qc.invalidateQueries({ queryKey: ["departments"] });
     },
   });
+  const update = useMutation({
+    mutationFn: (orig: Department) => {
+      const body = changedFields(orig, form);
+      return Object.keys(body).length === 0 ? Promise.resolve(orig) : patch<Department>(`/departments/${orig.id}`, body);
+    },
+    onSuccess: () => {
+      cancelEdit();
+      qc.invalidateQueries({ queryKey: ["departments"] });
+    },
+  });
   const toggle = useMutation({
     mutationFn: (d: Department) => patch(`/departments/${d.id}`, { active: !d.active }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["departments"] }),
   });
 
-  const err = create.error instanceof ApiError ? create.error : null;
+  const failure = editing ? update.error : create.error;
+  const err = failure instanceof ApiError ? failure : null;
+  // A department cannot be its own parent (the server also rejects cycles).
+  const parentChoices = (list.data ?? []).filter((d) => d.id !== editing?.id);
 
   return (
     <>
@@ -73,12 +111,27 @@ export function DepartmentsPage() {
           { header: "Code", cell: (r) => r.dept.code ?? "—" },
           { header: "Parent", cell: (r) => nameOf(r.dept.parent_id) },
           { header: "Status", cell: (r) => (r.dept.active ? "Active" : "Inactive") },
-          { header: "", cell: (r) => <button className="link" onClick={() => toggle.mutate(r.dept)}>{r.dept.active ? "Deactivate" : "Activate"}</button> },
+          {
+            header: "",
+            cell: (r) => (
+              <>
+                <button className="link" onClick={() => startEdit(r.dept)}>Edit</button>{" "}
+                <button className="link" onClick={() => toggle.mutate(r.dept)}>{r.dept.active ? "Deactivate" : "Activate"}</button>
+              </>
+            ),
+          },
         ]}
       />
 
-      <form className="card form" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
-        <h2>Add department</h2>
+      <form
+        className="card form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (editing) update.mutate(editing);
+          else create.mutate();
+        }}
+      >
+        <h2>{editing ? `Edit ${editing.name}` : "Add department"}</h2>
         {err && !err.fields.length && <ErrorBanner error={err} />}
         <Field label="Name" error={err?.field("name")}>
           <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -90,11 +143,14 @@ export function DepartmentsPage() {
           <Field label="Parent department" error={err?.field("parent_id")}>
             <select value={form.parent_id} onChange={(e) => setForm({ ...form, parent_id: e.target.value })}>
               <option value="">None (top level)</option>
-              {(list.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              {parentChoices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </Field>
         </div>
-        <button type="submit" disabled={create.isPending}>Add department</button>
+        <button type="submit" disabled={create.isPending || update.isPending}>
+          {editing ? "Save changes" : "Add department"}
+        </button>
+        {editing && <button type="button" className="link" onClick={cancelEdit}>Cancel</button>}
       </form>
     </>
   );
