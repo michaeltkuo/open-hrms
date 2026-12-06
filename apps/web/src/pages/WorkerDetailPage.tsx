@@ -1,3 +1,5 @@
+import { AgreementsPanel } from "../components/AgreementsPanel";
+import { OnboardingPanel } from "../components/OnboardingPanel";
 /** Worker detail: profile (PATCH), employment summary, personnel action history and request form, and a hidden sensitive-data panel. */
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -73,6 +75,8 @@ export function WorkerDetailPage() {
       <RequestChangeForm worker={w} />
 
       {/* Keyed on updated_at so the form re-initializes from the server after each save. */}
+      <AgreementsPanel workerId={w.id} workerType={w.worker_type} />
+      <OnboardingPanel workerId={w.id} />
       <ProfileForm key={w.updated_at} worker={w} />
       <SensitivePanel workerId={w.id} />
     </>

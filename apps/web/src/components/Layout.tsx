@@ -1,6 +1,7 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { get, signOut } from "../lib/api";
+import { NotificationBell } from "./NotificationBell";
 
 /** Left navigation. Work packages append entries here. */
 const NAV: { to: string; label: string }[] = [
@@ -10,8 +11,17 @@ const NAV: { to: string; label: string }[] = [
   { to: "/departments", label: "Departments" },
   { to: "/workers", label: "Workers" },
   { to: "/personnel-actions", label: "Personnel actions" },
+  { to: "/offers", label: "Offers" },
+  { to: "/onboarding", label: "Onboarding" },
+  { to: "/documents", label: "Documents" },
+  { to: "/policies", label: "Policies" },
+  { to: "/templates", label: "Templates" },
+  { to: "/pending-actions", label: "Pending agent actions" },
+  { to: "/import", label: "Import workers" },
+  { to: "/users", label: "Users" },
   { to: "/custom-fields", label: "Custom fields" },
   { to: "/audit", label: "Audit log" },
+  { to: "/me", label: "My home" },
 ];
 
 export function Layout() {
@@ -20,6 +30,7 @@ export function Layout() {
     <div className="shell">
       <nav className="sidebar">
         <div className="brand">Open HRMS</div>
+        <NotificationBell />
         {NAV.map((n) => (
           <NavLink key={n.to} to={n.to}>
             {n.label}

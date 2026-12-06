@@ -20,7 +20,12 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Agent tokens can no longer read or write sensitive data (TIN, date of birth, bank), create tokens, or create users, even for their own worker record (WP-111).
 - A user can only be linked to an existing worker in the same organization, and only one user per worker. Emails are unique across organizations, and login ignores case (WP-111).
 
+### Added
+- Web UI for personnel actions: a list to approve, reject or cancel, plus history and a "Request a change" form on each worker's page that only shows the fields that action type may change (WP-115).
+- Edit forms for job roles, departments, legal employers and work locations (WP-115).
+
 ### Changed
+- For contractors, the web UI calls the legal employer the "Contracting entity" (WP-115).
 - New workers always start as candidates; a `hire` personnel action makes them active (WP-112).
 - Each personnel action type may only change its own fields (a pay change can't terminate someone), and actions check the worker's current status (no terminating a candidate, no rehiring an active worker) when requested, approved and applied (WP-112).
 - Approving a future-dated action runs the same checks the change will face on its date (WP-112).

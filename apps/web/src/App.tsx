@@ -11,11 +11,42 @@ import { WorkersPage } from "./pages/WorkersPage";
 import { WorkerDetailPage } from "./pages/WorkerDetailPage";
 import { CustomFieldsPage } from "./pages/CustomFieldsPage";
 import { PersonnelActionsPage } from "./pages/PersonnelActionsPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
+import { UsersPage } from "./pages/UsersPage";
+import { PendingActionsPage } from "./pages/PendingActionsPage";
+import { ImportPage } from "./pages/ImportPage";
+import { DocumentsPage } from "./pages/DocumentsPage";
+import { TemplatesPage } from "./pages/TemplatesPage";
+import { OffersPage } from "./pages/OffersPage";
+import { OfferEditPage } from "./pages/OfferEditPage";
+import { OnboardingPage } from "./pages/OnboardingPage";
+import { PoliciesPage } from "./pages/PoliciesPage";
+import { MyHomePage } from "./pages/MyHomePage";
+import { MyOnboardingPage } from "./pages/MyOnboardingPage";
+import { MyPoliciesPage } from "./pages/MyPoliciesPage";
+import { MyDocumentsPage } from "./pages/MyDocumentsPage";
+import { OfferPublicPage } from "./pages/OfferPublicPage";
+import { InvitePage } from "./pages/InvitePage";
+import { ResetPage } from "./pages/ResetPage";
+import { ForgotPage } from "./pages/ForgotPage";
 
 /**
  * Routes. Each work package adds its page here and a link in `components/Layout.tsx` NAV.
  */
 export function App() {
+  return (
+    <Routes>
+      {/* Public pages: no sign-in (v0.2). */}
+      <Route path="/o/:token" element={<OfferPublicPage />} />
+      <Route path="/invite/:token" element={<InvitePage />} />
+      <Route path="/reset/:token" element={<ResetPage />} />
+      <Route path="/forgot" element={<ForgotPage />} />
+      <Route path="*" element={<SignedIn />} />
+    </Routes>
+  );
+}
+
+function SignedIn() {
   if (!getToken()) return <LoginPage />;
   return (
     <Routes>
@@ -30,6 +61,20 @@ export function App() {
         <Route path="/workers/:id" element={<WorkerDetailPage />} />
         <Route path="/personnel-actions" element={<PersonnelActionsPage />} />
         <Route path="/custom-fields" element={<CustomFieldsPage />} />
+        <Route path="/notifications" element={<NotificationsPage />} />
+        <Route path="/users" element={<UsersPage />} />
+        <Route path="/pending-actions" element={<PendingActionsPage />} />
+        <Route path="/import" element={<ImportPage />} />
+        <Route path="/documents" element={<DocumentsPage />} />
+        <Route path="/templates" element={<TemplatesPage />} />
+        <Route path="/offers" element={<OffersPage />} />
+        <Route path="/offers/:id" element={<OfferEditPage />} />
+        <Route path="/onboarding" element={<OnboardingPage />} />
+        <Route path="/policies" element={<PoliciesPage />} />
+        <Route path="/me" element={<MyHomePage />} />
+        <Route path="/me/onboarding" element={<MyOnboardingPage />} />
+        <Route path="/me/policies" element={<MyPoliciesPage />} />
+        <Route path="/me/documents" element={<MyDocumentsPage />} />
       </Route>
     </Routes>
   );

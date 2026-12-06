@@ -37,7 +37,7 @@ Do these before real people's data goes in. WP-110 and WP-111 come first.
 | [WP-112](work-packages/WP-112-worker-lifecycle.md) | Worker lifecycle integrity: create as `candidate` only (UI and API); allow-list of changes per action type; state preconditions (hire/rehire/terminate/leave); manager cycle check; full rules at approval; cancel/revoke approved-but-unapplied actions; a new action supersedes stale future ones | F4, F5, F6 | PPL-8, PPL-9, WP-104 | 2 | 110 | ✅ |
 | [WP-113](work-packages/WP-113-safe-updates.md) | Safe partial updates: merge custom_fields (explicit null deletes), keep values of deactivated fields, explicit sensitive-field PATCH, `double_option` on `UpdateDepartment`, reject inactive or other-employer references | F7–F10 | ORG-3, ORG-5, PPL-6 | 2 | 110 | ⬜ |
 | WP-114 ([a](work-packages/WP-114a-input-validation.md), [b](work-packages/WP-114b-errors-pagination.md)) | Validation and errors: `deny_unknown_fields` on all inputs, one JSON error shape (no SQL text), the F12 gaps, pagination on `/workers`, `/personnel-actions`, `/audit` | F12–F14, F16 | — | 3 | 112, 113 | ⬜ |
-| [WP-115](work-packages/WP-115-web-hardening.md) | Web UI: personnel actions (request / approve / reject / cancel / history on the worker page), edit forms for roles, departments, employers and locations, "Contracting entity" label for contractors, check the Locations form reset | F15 | PPL-8, ROL-1, ORG-1–3 | 3 | 112 | ⬜ |
+| [WP-115](work-packages/WP-115-web-hardening.md) | Web UI: personnel actions (request / approve / reject / cancel / history on the worker page), edit forms for roles, departments, employers and locations, "Contracting entity" label for contractors, check the Locations form reset | F15 | PPL-8, ROL-1, ORG-1–3 | 3 | 112 | ✅ |
 | WP-116 | `hrms init` refuses an initialized data dir; login email unique (or org-scoped login) | F11 | — | 1 | — | merged into WP-111 |
 
 ## v0.2 Offers & onboarding
@@ -48,7 +48,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 
 | WP | Title | Wave | Depends on | Status |
 |---|---|---|---|---|
-| WP-200 | Scaffold (Rust: done; web routes/nav/stub pages after WP-115) | 0 | v0.1.1 | 🟦 |
+| WP-200 | Scaffold: Rust + web routes/nav/stub pages, public routes outside sign-in | 0 | v0.1.1 | ✅ |
 | [WP-201](work-packages/WP-201-rules.md) | Rules tables: federal, FL, GA | A | 200 | ⬜ |
 | [WP-202](work-packages/WP-202-notifications.md) | Notifications + email delivery | A | 200 | ⬜ |
 | [WP-203](work-packages/WP-203-accounts.md) | Accounts: invites, reset, sessions, rate limit, logout | A | 200, 114b | ⬜ |
