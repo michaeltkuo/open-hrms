@@ -23,7 +23,9 @@ impl Store {
             .map_err(Error::internal)?
             .create_if_missing(true)
             .foreign_keys(true)
-            .journal_mode(SqliteJournalMode::Wal);
+            .journal_mode(SqliteJournalMode::Wal)
+            // Writers queue behind each other instead of failing with SQLITE_BUSY.
+            .busy_timeout(std::time::Duration::from_secs(10));
         let pool = SqlitePoolOptions::new()
             .max_connections(8)
             .connect_with(opts)
@@ -60,8 +62,14 @@ impl Store {
             .map_err(Error::internal)
     }
 
+    /// Starts a write transaction. `BEGIN IMMEDIATE` takes the write lock up front, so two
+    /// writers never both read and then fail to upgrade (SQLITE_BUSY_SNAPSHOT); the second
+    /// waits (up to the busy timeout) and then sees the first one's committed data.
     pub async fn begin(&self) -> Result<Tx> {
-        self.pool.begin().await.map_err(Error::internal)
+        self.pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(Error::internal)
     }
 }
 
