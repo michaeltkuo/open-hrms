@@ -1,0 +1,14 @@
+{
+  "code": "FL",
+  "minimum_wage": [
+    {"effective": "2024-09-30", "cents": 1300, "tipped_cents": 998, "source": "Fla. Const. art. X §24; floridajobs.org"},
+    {"effective": "2025-09-30", "cents": 1400, "tipped_cents": 1098, "source": "Fla. Const. art. X §24; floridajobs.org"},
+    {"effective": "2026-09-30", "cents": 1500, "tipped_cents": 1198, "source": "Fla. Const. art. X §24; floridajobs.org"}
+  ],
+  "new_hire_report_days": 20,
+  "everify": {"min_employees": 25, "source": "Fla. Stat. 448.095"},
+  "withholding_form": null,
+  "verify": [
+    "E-Verify threshold: a 2026 bill would extend the mandate to all private employers (HR-COVERAGE §4)"
+  ]
+}
