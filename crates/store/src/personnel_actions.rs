@@ -6,7 +6,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use hrms_core::auth::{AccessRole, Actor, Permission};
 use hrms_core::ids::new_id;
 use hrms_core::personnel_actions::*;
-use hrms_core::workers::EmploymentChange;
+use hrms_core::workers::{EmploymentChange, WorkerStatus};
 use hrms_core::{Error, FieldError, Result};
 use sqlx::sqlite::SqliteConnection;
 use uuid::Uuid;
@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::audit;
 use crate::db::{Tx, db_err, now};
-use crate::workers::apply_employment_change;
+use crate::workers::{apply_employment_change, preview_employment_change};
 
 const ACTION: &str = "personnel_action";
 const WORKER: &str = "worker";
@@ -92,6 +92,25 @@ async fn load_action(conn: &mut SqliteConnection, org: Uuid, id: Uuid) -> Result
     .map(PersonnelAction::try_from)
     .transpose()?
     .ok_or(Error::NotFound(ACTION))
+}
+
+/// The worker's current status, for the state preconditions (WP-112). `NotFound` when the worker is absent
+/// or in another organization.
+async fn worker_status(
+    conn: &mut SqliteConnection,
+    org: Uuid,
+    worker_id: Uuid,
+) -> Result<WorkerStatus> {
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM workers WHERE organization_id = ? AND id = ?")
+            .bind(org)
+            .bind(worker_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(db_err)?;
+    let status = status.ok_or(Error::NotFound(WORKER))?;
+    WorkerStatus::parse(&status)
+        .ok_or_else(|| Error::internal(format!("unknown worker status in database: {status}")))
 }
 
 async fn insert_action(tx: &mut Tx, a: &PersonnelAction) -> Result<()> {
@@ -259,16 +278,8 @@ pub async fn request_action(
         updated_at: t,
     };
     let mut tx = store.begin().await?;
-    if !exists(
-        &mut tx,
-        "SELECT 1 FROM workers WHERE organization_id = ? AND id = ?",
-        actor.organization_id,
-        action.worker_id,
-    )
-    .await?
-    {
-        return Err(Error::NotFound(WORKER));
-    }
+    let current = worker_status(&mut tx, actor.organization_id, action.worker_id).await?;
+    check_precondition(action.action_type, current)?;
     check_change_refs(
         &mut tx,
         actor.organization_id,
@@ -315,6 +326,11 @@ pub async fn approve_action(
     if before.requested_by == actor.user_id && !actor.roles.contains(&AccessRole::Owner) {
         return Err(Error::Forbidden("approve own personnel action".into()));
     }
+    // The rules that apply on the effective date are checked now too (WP-112), so an action that
+    // would fail later is refused here instead of going stale.
+    let current = worker_status(&mut tx, actor.organization_id, before.worker_id).await?;
+    check_precondition(before.action_type, current)?;
+    preview_employment_change(&mut tx, actor, before.worker_id, &before.change).await?;
     let t = now();
     let mut after = before.clone();
     after.status = ActionStatus::Approved;
@@ -379,20 +395,29 @@ pub async fn reject_action(
     Ok(after)
 }
 
-/// Cancels a pending action. Only the requester or someone with `PersonnelActionsApprove` may cancel.
+/// Cancels an action that is not decided yet, or approved but not yet due (WP-112).
+/// A pending action may be cancelled by its requester or by someone with `PersonnelActionsApprove`.
+/// An approved action needs `PersonnelActionsApprove`, because the requester alone cannot undo a decision.
 pub async fn cancel_action(store: &Store, actor: &Actor, id: Uuid) -> Result<PersonnelAction> {
     let mut tx = store.begin().await?;
     let before = load_action(&mut tx, actor.organization_id, id).await?;
-    if before.requested_by != actor.user_id && !actor.has(Permission::PersonnelActionsApprove) {
-        return Err(Error::Forbidden(
-            "cancel another user's personnel action".into(),
-        ));
-    }
-    if before.status != ActionStatus::Pending {
-        return Err(Error::Conflict(format!(
-            "action is {}, not pending",
-            before.status.as_str()
-        )));
+    match before.status {
+        ActionStatus::Pending => {
+            if before.requested_by != actor.user_id
+                && !actor.has(Permission::PersonnelActionsApprove)
+            {
+                return Err(Error::Forbidden(
+                    "cancel another user's personnel action".into(),
+                ));
+            }
+        }
+        ActionStatus::Approved => actor.require(Permission::PersonnelActionsApprove)?,
+        other => {
+            return Err(Error::Conflict(format!(
+                "action is {}, cannot be cancelled",
+                other.as_str()
+            )));
+        }
     }
     let mut after = before.clone();
     after.status = ActionStatus::Cancelled;
@@ -414,6 +439,10 @@ pub async fn cancel_action(store: &Store, actor: &Actor, id: Uuid) -> Result<Per
 
 /// Applies every approved action whose effective date is on or before `today`, as the system actor.
 /// Each action runs in its own transaction, so one failure does not block the others.
+///
+/// An action that cannot be applied because the rules no longer hold (`Validation` or `Conflict`, for
+/// example the worker was terminated by another action) is marked `Failed` with the reason in
+/// `decision_note`, and is never retried. Other errors leave it `Approved` for a later run (WP-112).
 pub async fn apply_due_actions(
     store: &Store,
     organization_id: Uuid,
@@ -433,10 +462,58 @@ pub async fn apply_due_actions(
     for id in ids {
         match apply_one(store, &system, id, today).await {
             Ok(()) => report.applied.push(id),
+            Err(e @ (Error::Validation(_) | Error::Conflict(_))) => {
+                let reason = failure_reason(&e);
+                match mark_failed(store, &system, id, &reason).await {
+                    Ok(true) => report.failed.push((id, reason)),
+                    // Decided in the meantime (for example cancelled): nothing to mark.
+                    Ok(false) => {}
+                    Err(me) => report.failed.push((id, format!("{me:?}"))),
+                }
+            }
             Err(e) => report.failed.push((id, format!("{e:?}"))),
         }
     }
     Ok(report)
+}
+
+/// A readable reason for a failed action, from the error that stopped it.
+fn failure_reason(e: &Error) -> String {
+    match e {
+        Error::Validation(errs) => errs
+            .iter()
+            .map(|f| format!("{}: {}", f.field, f.message))
+            .collect::<Vec<_>>()
+            .join("; "),
+        other => other.to_string(),
+    }
+}
+
+/// Marks an approved action `Failed`, with `reason` in `decision_note`. Audited as the system.
+/// Returns `false` (and writes nothing) when the action is no longer approved.
+async fn mark_failed(store: &Store, system: &Actor, id: Uuid, reason: &str) -> Result<bool> {
+    let mut tx = store.begin().await?;
+    let before = load_action(&mut tx, system.organization_id, id).await?;
+    if before.status != ActionStatus::Approved {
+        return Ok(false);
+    }
+    let mut after = before.clone();
+    after.status = ActionStatus::Failed;
+    after.decision_note = Some(reason.to_string());
+    after.updated_at = now();
+    update_action(&mut tx, &after).await?;
+    audit::record(
+        &mut tx,
+        system,
+        "fail",
+        ACTION,
+        id,
+        Some(&before),
+        Some(&after),
+    )
+    .await?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(true)
 }
 
 async fn apply_one(store: &Store, system: &Actor, id: Uuid, today: NaiveDate) -> Result<()> {
@@ -445,6 +522,8 @@ async fn apply_one(store: &Store, system: &Actor, id: Uuid, today: NaiveDate) ->
     if before.status != ActionStatus::Approved || !is_due(before.effective_date, today) {
         return Err(Error::Conflict("action is no longer due".into()));
     }
+    let current = worker_status(&mut tx, system.organization_id, before.worker_id).await?;
+    check_precondition(before.action_type, current)?;
     let t = now();
     let after = apply_in_tx(&mut tx, system, before.clone(), t).await?;
     audit::record(
@@ -469,13 +548,36 @@ pub async fn list_actions(
     status: Option<ActionStatus>,
 ) -> Result<Vec<PersonnelAction>> {
     actor.require(Permission::PersonnelActionsRead)?;
+    fetch_actions(store, actor.organization_id, worker_id, status).await
+}
+
+/// One worker's actions, newest effective date first. Allowed for the worker themself (WP-112), or with
+/// `PersonnelActionsRead`.
+pub async fn worker_history(
+    store: &Store,
+    actor: &Actor,
+    worker_id: Uuid,
+) -> Result<Vec<PersonnelAction>> {
+    if !actor.is_self(worker_id) {
+        actor.require(Permission::PersonnelActionsRead)?;
+    }
+    fetch_actions(store, actor.organization_id, Some(worker_id), None).await
+}
+
+/// The query behind the list and history reads. The caller checks permissions.
+async fn fetch_actions(
+    store: &Store,
+    org: Uuid,
+    worker_id: Option<Uuid>,
+    status: Option<ActionStatus>,
+) -> Result<Vec<PersonnelAction>> {
     let status = status.map(|s| s.as_str());
     let rows = sqlx::query_as::<_, ActionRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {ACTION_COLS} FROM personnel_actions WHERE organization_id = ?
          AND (? IS NULL OR worker_id = ?) AND (? IS NULL OR status = ?)
          ORDER BY effective_date DESC, created_at DESC"
     )))
-    .bind(actor.organization_id)
+    .bind(org)
     .bind(worker_id)
     .bind(worker_id)
     .bind(status)
@@ -501,7 +603,7 @@ mod tests {
     use crate::testing::{actor_with, setup};
     use crate::workers::{create_worker, get_worker};
     use hrms_core::organization::{Address, NewLegalEmployer};
-    use hrms_core::workers::{FlsaStatus, NewWorker, WorkerStatus, WorkerType};
+    use hrms_core::workers::{ContractorEntity, FlsaStatus, NewWorker, WorkerStatus, WorkerType};
 
     fn day(s: &str) -> NaiveDate {
         s.parse().unwrap()
@@ -860,6 +962,276 @@ mod tests {
             .unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].worker_id, w2);
+    }
+
+    /// A request with the given type, effective date and change, for the worker.
+    fn act(
+        worker_id: Uuid,
+        action_type: ActionType,
+        effective: &str,
+        change: EmploymentChange,
+    ) -> NewPersonnelAction {
+        NewPersonnelAction {
+            worker_id,
+            action_type,
+            effective_date: day(effective),
+            reason_code: "test".into(),
+            notes: None,
+            change,
+        }
+    }
+
+    fn status_change(status: WorkerStatus) -> EmploymentChange {
+        EmploymentChange {
+            status: Some(status),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn requests_respect_the_worker_state() {
+        let (store, owner) = setup().await;
+        let w = worker(&store, &owner).await;
+        let term = || termination(w, "2026-03-31");
+        // A candidate cannot be terminated or put on leave.
+        assert!(matches!(
+            request_action(&store, &owner, term()).await,
+            Err(Error::Conflict(_))
+        ));
+        assert!(matches!(
+            request_action(
+                &store,
+                &owner,
+                act(
+                    w,
+                    ActionType::LeaveStart,
+                    "2026-03-31",
+                    status_change(WorkerStatus::Inactive)
+                )
+            )
+            .await,
+            Err(Error::Conflict(_))
+        ));
+        // A candidate cannot be rehired.
+        assert!(matches!(
+            request_action(
+                &store,
+                &owner,
+                act(
+                    w,
+                    ActionType::Rehire,
+                    "2026-03-31",
+                    EmploymentChange {
+                        status: Some(WorkerStatus::Active),
+                        start_date: Some(Some(day("2026-03-31"))),
+                        ..Default::default()
+                    }
+                )
+            )
+            .await,
+            Err(Error::Conflict(_))
+        ));
+
+        let h = request_action(&store, &owner, hire(w, PAST)).await.unwrap();
+        approve_action(&store, &owner, h.id, no_note(), day(TODAY))
+            .await
+            .unwrap();
+        // An active worker cannot be hired again, nor rehired.
+        assert!(matches!(
+            request_action(&store, &owner, hire(w, "2026-07-01")).await,
+            Err(Error::Conflict(_))
+        ));
+        assert!(matches!(
+            request_action(
+                &store,
+                &owner,
+                act(
+                    w,
+                    ActionType::Rehire,
+                    "2026-07-01",
+                    EmploymentChange {
+                        status: Some(WorkerStatus::Active),
+                        start_date: Some(Some(day("2026-07-01"))),
+                        ..Default::default()
+                    }
+                )
+            )
+            .await,
+            Err(Error::Conflict(_))
+        ));
+
+        // Terminate, then a rehire clears the end date and reactivates the worker.
+        let t = request_action(&store, &owner, termination(w, PAST))
+            .await
+            .unwrap();
+        approve_action(&store, &owner, t.id, no_note(), day(TODAY))
+            .await
+            .unwrap();
+        assert_eq!(
+            get_worker(&store, &owner, w).await.unwrap().status,
+            WorkerStatus::Terminated
+        );
+        let back = request_action(
+            &store,
+            &owner,
+            act(
+                w,
+                ActionType::Rehire,
+                "2026-02-01",
+                EmploymentChange {
+                    status: Some(WorkerStatus::Active),
+                    start_date: Some(Some(day("2026-02-01"))),
+                    ..Default::default()
+                },
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(back.change.end_date, Some(None));
+        approve_action(&store, &owner, back.id, no_note(), day(TODAY))
+            .await
+            .unwrap();
+        let stored = get_worker(&store, &owner, w).await.unwrap();
+        assert_eq!(stored.status, WorkerStatus::Active);
+        assert_eq!(stored.end_date, None);
+    }
+
+    #[tokio::test]
+    async fn approval_refuses_a_change_that_would_fail_on_its_date() {
+        let (store, owner) = setup().await;
+        let w = worker(&store, &owner).await;
+        // An employee with an FLSA status cannot become a contractor without clearing it.
+        let to_contractor = act(
+            w,
+            ActionType::TypeChange,
+            "2026-07-01",
+            EmploymentChange {
+                worker_type: Some(WorkerType::Contractor),
+                contractor_entity: Some(Some(ContractorEntity::Individual)),
+                ..Default::default()
+            },
+        );
+        let a = request_action(&store, &owner, to_contractor).await.unwrap();
+        assert_eq!(
+            fields(approve_action(&store, &owner, a.id, no_note(), day(TODAY)).await),
+            ["flsa_status"]
+        );
+        // Nothing was written: the action is still pending and the worker unchanged.
+        assert_eq!(
+            get_action(&store, &owner, a.id).await.unwrap().status,
+            ActionStatus::Pending
+        );
+        assert_eq!(
+            get_worker(&store, &owner, w).await.unwrap().worker_type,
+            WorkerType::Employee
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_future_action_fails_once_and_is_not_retried() {
+        let (store, owner) = setup().await;
+        let w = worker(&store, &owner).await;
+        let hired = request_action(&store, &owner, hire(w, PAST)).await.unwrap();
+        approve_action(&store, &owner, hired.id, no_note(), day("2026-01-10"))
+            .await
+            .unwrap();
+
+        // Two future terminations, both approved while the worker is active.
+        let early = request_action(&store, &owner, termination(w, "2026-02-15"))
+            .await
+            .unwrap();
+        approve_action(&store, &owner, early.id, no_note(), day("2026-01-10"))
+            .await
+            .unwrap();
+        let late = request_action(&store, &owner, termination(w, "2026-03-31"))
+            .await
+            .unwrap();
+        approve_action(&store, &owner, late.id, no_note(), day("2026-01-10"))
+            .await
+            .unwrap();
+        assert_eq!(
+            get_action(&store, &owner, late.id).await.unwrap().status,
+            ActionStatus::Approved
+        );
+
+        // The early one applies first, so the late one is stale when its date comes.
+        let first = apply_due_actions(&store, owner.organization_id, day("2026-02-15"))
+            .await
+            .unwrap();
+        assert_eq!(first.applied, vec![early.id]);
+
+        let report = apply_due_actions(&store, owner.organization_id, day("2026-03-31"))
+            .await
+            .unwrap();
+        assert!(report.applied.is_empty());
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].0, late.id);
+        assert!(
+            report.failed[0]
+                .1
+                .contains("cannot termination a worker who is terminated")
+        );
+
+        let failed = get_action(&store, &owner, late.id).await.unwrap();
+        assert_eq!(failed.status, ActionStatus::Failed);
+        assert!(failed.decision_note.unwrap().contains("terminated"));
+        let listed = list_actions(&store, &owner, None, Some(ActionStatus::Failed))
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+
+        // A failed action is never retried.
+        let again = apply_due_actions(&store, owner.organization_id, day("2026-03-31"))
+            .await
+            .unwrap();
+        assert_eq!(again, ApplyReport::default());
+        assert_eq!(
+            get_action(&store, &owner, late.id).await.unwrap().status,
+            ActionStatus::Failed
+        );
+        assert_eq!(
+            get_worker(&store, &owner, w).await.unwrap().status,
+            WorkerStatus::Terminated
+        );
+    }
+
+    #[tokio::test]
+    async fn approved_action_can_be_cancelled_by_an_approver_only() {
+        let (store, owner) = setup().await;
+        let w = worker(&store, &owner).await;
+        let mgr = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        let a = request_action(&store, &mgr, hire(w, "2026-07-01"))
+            .await
+            .unwrap();
+        let approved = approve_action(&store, &owner, a.id, no_note(), day(TODAY))
+            .await
+            .unwrap();
+        assert_eq!(approved.status, ActionStatus::Approved);
+
+        assert!(matches!(
+            cancel_action(&store, &mgr, a.id).await,
+            Err(Error::Forbidden(_))
+        ));
+        assert_eq!(
+            get_action(&store, &owner, a.id).await.unwrap().status,
+            ActionStatus::Approved
+        );
+
+        let c = cancel_action(&store, &owner, a.id).await.unwrap();
+        assert_eq!(c.status, ActionStatus::Cancelled);
+        // Cancelled is final, and the hire never happens.
+        assert!(matches!(
+            cancel_action(&store, &owner, a.id).await,
+            Err(Error::Conflict(_))
+        ));
+        let later = apply_due_actions(&store, owner.organization_id, day("2026-07-01"))
+            .await
+            .unwrap();
+        assert_eq!(later, ApplyReport::default());
+        assert_eq!(
+            get_worker(&store, &owner, w).await.unwrap().status,
+            WorkerStatus::Candidate
+        );
     }
 
     #[tokio::test]
