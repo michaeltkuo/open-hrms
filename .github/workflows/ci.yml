@@ -3,6 +3,8 @@ name: CI
 
 on:
   pull_request:
+    # labeled/unlabeled so adding 'skip-changelog' re-runs the changelog check.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 
@@ -65,6 +67,9 @@ jobs:
   version:
     name: Version and changelog
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,8 +77,15 @@ jobs:
       - name: Versions agree and changelog has the release
         run: scripts/check-version.sh
       - name: Changelog updated
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-changelog')
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
+          # Read labels live (not from the event payload) so a re-run sees labels added later.
+          if gh api "repos/${{ github.repository }}/issues/$PR/labels" --jq '.[].name' | grep -qx skip-changelog; then
+            echo "skip-changelog label set; not checking CHANGELOG.md"; exit 0
+          fi
           if git diff --quiet "origin/${{ github.base_ref }}...HEAD" -- CHANGELOG.md; then
             echo "::error::Add a line under '## [Unreleased]' in CHANGELOG.md, or label the PR 'skip-changelog'."
             exit 1

@@ -10,6 +10,9 @@ Each entry names the work package (WP) that delivered it; specs are in
 
 ## [Unreleased]
 
+### Fixed
+- CI: the changelog check now re-runs when a PR is labeled or unlabeled and reads labels live, so adding `skip-changelog` (and re-running) clears it. The `dependencies` and `skip-changelog` labels Dependabot applies now exist in the repository.
+
 ## [0.1.0] - 2026-12-05
 
 First working foundation: company setup, people records, employment history, audit log, an MCP server for AI agents, and a web UI. Runs locally (`hrms serve`) on SQLite.
