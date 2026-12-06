@@ -53,7 +53,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | [WP-202](work-packages/WP-202-notifications.md) | Notifications + email delivery | A | 200 | ⬜ |
 | [WP-203](work-packages/WP-203-accounts.md) | Accounts: invites, reset, sessions, rate limit, logout | A | 200, 114b | ⬜ |
 | [WP-204](work-packages/WP-204-signatures.md) | E-signature records | A | 200 | ✅ |
-| [WP-205](work-packages/WP-205-agreements.md) | Compensation agreements (incl. per-unit, commission) | A | 200 | ⬜ |
+| [WP-205](work-packages/WP-205-agreements.md) | Compensation agreements (incl. per-unit, commission) | A | 200 | ✅ |
 | [WP-206](work-packages/WP-206-documents.md) | Document store, confidential files | B | 204 | ⬜ |
 | [WP-207](work-packages/WP-207-import.md) | Bulk CSV import (Patriot profile) | B | 200 | ⬜ |
 | [WP-208](work-packages/WP-208-pending-actions.md) | Pending agent actions | B | 202 | ⬜ |

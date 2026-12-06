@@ -18,6 +18,7 @@ Each entry names the work package (WP) that delivered it; specs are in
 
 ### Added
 - Rules tables for federal, Florida and Georgia: minimum wage by date (Florida $15.00 from Sept 30, 2026), new-hire report deadlines, E-Verify thresholds, I-9 deadlines and onboarding requirements per worker type and state, each with its source (`GET /rules/...`, WP-201).
+- Compensation agreements: versioned pay terms per worker with one or more pay lines (hourly, per event, per shift, daily, salary, project fee, per unit such as "$0.50 per image", or commission as a percentage of booked or collected revenue with an optional draw). Warnings for pay below minimum wage, per-event pay without overtime handling, and salary for contractors (WP-205).
 - E-signature records: consent, typed name, timestamp, IP, browser and a SHA-256 hash of the exact document, with a printable certificate (WP-204).
 
 ### Security

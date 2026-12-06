@@ -19,3 +19,5 @@ You implement exactly one work package in the Open HRMS repository.
 5. Commit your work on your current branch with a message `WP-xxx: <title>`.
 6. Report: what you built, test counts, any deviation from the spec and why, and anything left undone.
    Be factual. If something does not work, say so.
+7. Use only file, shell and git tools in your worktree. Never call session, environment, trigger, artifact or
+   messaging tools (anything named `mcp__claude-code-remote__*`, `mcp__claude-artifacts__*`, etc.), and never push.
