@@ -4,7 +4,8 @@
 //! A token has an actor type: `user` (web sign-in) or `agent` (MCP / automation),
 //! so the audit log can tell people and agents apart.
 use argon2::Argon2;
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::phc::PasswordHash;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use chrono::{DateTime, Utc};
 use hrms_core::auth::{AccessRole, Actor, ActorType, Permission};
 use hrms_core::ids::new_id;
@@ -72,9 +73,8 @@ fn generate_token() -> String {
 fn hash_password(pw: &str) -> Result<String> {
     let mut salt = [0u8; 16];
     rand::rng().fill_bytes(&mut salt);
-    let salt = SaltString::encode_b64(&salt).map_err(Error::internal)?;
     Ok(Argon2::default()
-        .hash_password(pw.as_bytes(), &salt)
+        .hash_password_with_salt(pw.as_bytes(), &salt)
         .map_err(Error::internal)?
         .to_string())
 }
@@ -348,6 +348,23 @@ pub async fn login(store: &Store, email: &str, password: &str) -> Result<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Password hashes written by argon2 0.5 (v0.1.0) must still verify.
+    #[test]
+    fn verifies_hashes_from_earlier_versions() {
+        let old = "$argon2id$v=19$m=19456,t=2,p=1$BdPfGKdOZ2k2xOUpp6gyow$Q94hQ007ftUl86C2pV1m1HDhlw/rg1ssvo9ZFVTSSV4";
+        let parsed = PasswordHash::new(old).unwrap();
+        let argon = Argon2::default();
+        assert!(
+            argon
+                .verify_password(b"correct horse battery staple", &parsed)
+                .is_ok()
+        );
+        assert!(argon.verify_password(b"wrong", &parsed).is_err());
+        // New hashes keep the same PHC format and parameters.
+        let new = hash_password("correct horse battery staple").unwrap();
+        assert!(new.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+    }
 
     #[tokio::test]
     async fn bootstrap_login_and_authenticate() {

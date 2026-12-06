@@ -33,7 +33,7 @@ impl Crypto {
         let mut out = nonce.to_vec();
         out.extend(
             cipher
-                .encrypt(XNonce::from_slice(&nonce), plaintext)
+                .encrypt(&XNonce::from(nonce), plaintext)
                 .map_err(|_| Error::internal("encrypt failed"))?,
         );
         Ok(out)
@@ -45,8 +45,9 @@ impl Crypto {
         }
         let cipher = XChaCha20Poly1305::new((&self.key).into());
         let (nonce, ct) = data.split_at(24);
+        let nonce = XNonce::try_from(nonce).map_err(|_| Error::internal("bad nonce"))?;
         cipher
-            .decrypt(XNonce::from_slice(nonce), ct)
+            .decrypt(&nonce, ct)
             .map_err(|_| Error::internal("decrypt failed"))
     }
 
@@ -69,5 +70,16 @@ mod tests {
         assert_ne!(&ct[24..], b"123-45-6789");
         assert_eq!(c.decrypt_str(&ct).unwrap(), "123-45-6789");
         assert!(Crypto::random().decrypt_str(&ct).is_err());
+    }
+
+    /// Ciphertext written by chacha20poly1305 0.10 (v0.1.0) must still decrypt.
+    #[test]
+    fn decrypts_data_from_earlier_versions() {
+        let c = Crypto::from_key([7u8; 32]);
+        let ct = hex::decode(
+            "62375122403d68ce68eb3a0fae7b29fc5340ed38404f3f6d1e84dc9a4bd47cc2af1e92b99e4de285c4f2ef4719e85e729471e6",
+        )
+        .unwrap();
+        assert_eq!(c.decrypt_str(&ct).unwrap(), "123-45-6789");
     }
 }
