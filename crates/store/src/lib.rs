@@ -21,6 +21,19 @@ pub mod personnel_actions; // WP-104
 pub mod roles; // WP-101
 pub mod workers; // WP-103 // WP-105
 
+// v0.2 (see docs/engineering/v0.2-design.md)
+pub mod accounts;
+pub mod agreements;
+pub mod documents;
+pub mod imports;
+pub mod notifications;
+pub mod offers;
+pub mod onboarding;
+pub mod pending;
+pub mod policies;
+pub mod signatures;
+pub mod templates;
+
 #[cfg(test)]
 pub mod testing;
 

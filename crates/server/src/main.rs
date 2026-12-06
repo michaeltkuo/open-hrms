@@ -174,7 +174,11 @@ async fn main() -> anyhow::Result<()> {
             let addr = SocketAddr::from((ip, port));
             tracing::info!("listening on http://{addr}");
             let listener = tokio::net::TcpListener::bind(addr).await?;
-            axum::serve(listener, app).await?;
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await?;
         }
         Cmd::Mcp { token, api_url } => hrms_mcp::run_stdio(api_url, token).await?,
     }

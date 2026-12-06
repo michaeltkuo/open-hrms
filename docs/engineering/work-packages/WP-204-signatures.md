@@ -43,7 +43,7 @@ Audit stores the record without the document bytes.
 
 ## API
 `GET /signatures/{id}` → Signature JSON. `GET /signatures/{id}/certificate` → `text/html` page wrapping
-`certificate_html`. `ip`/`user_agent` come from `crate::extract::ClientInfo` (scaffold) in the routes that sign
+`certificate_html`. `ip`/`user_agent` come from `crate::client_info::ClientInfo` (scaffold) in the routes that sign
 (WP-210, WP-212), not here.
 
 ## Tests (minimum)

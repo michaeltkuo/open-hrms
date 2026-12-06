@@ -14,6 +14,8 @@ pub type Tx = Transaction<'static, Sqlite>;
 pub struct Store {
     pub pool: SqlitePool,
     pub crypto: Crypto,
+    /// Where encrypted document files live (`<data dir>/files`). Tests get a fresh temp dir.
+    pub files_dir: std::path::PathBuf,
 }
 
 impl Store {
@@ -31,7 +33,15 @@ impl Store {
             .connect_with(opts)
             .await
             .map_err(Error::internal)?;
-        let store = Store { pool, crypto };
+        let files_dir = path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("files");
+        let store = Store {
+            pool,
+            crypto,
+            files_dir,
+        };
         store.migrate().await?;
         Ok(store)
     }
@@ -50,6 +60,8 @@ impl Store {
         let store = Store {
             pool,
             crypto: Crypto::random(),
+            files_dir: std::env::temp_dir()
+                .join(format!("hrms-test-files-{}", hrms_core::ids::new_id())),
         };
         store.migrate().await?;
         Ok(store)

@@ -595,6 +595,54 @@ pub async fn get_action(store: &Store, actor: &Actor, id: Uuid) -> Result<Person
     load_action(&mut conn, actor.organization_id, id).await
 }
 
+/// For other modules (offers, imports): records an action with the given status inside the caller's
+/// transaction, after the same validation and precondition checks as `request_action`. No permission
+/// check: the caller decides. `Approved` sets `approved_by`/`decided_at` to the actor; `Applied` also sets
+/// `applied_at` but does **not** change the worker (the caller applies the change itself).
+pub async fn insert_action_in_tx(
+    tx: &mut Tx,
+    actor: &Actor,
+    input: NewPersonnelAction,
+    status: ActionStatus,
+) -> Result<PersonnelAction> {
+    validate_new_action(&input)?;
+    let t = now();
+    let decided = matches!(status, ActionStatus::Approved | ActionStatus::Applied);
+    let action = PersonnelAction {
+        id: new_id(),
+        organization_id: actor.organization_id,
+        worker_id: input.worker_id,
+        action_type: input.action_type,
+        effective_date: input.effective_date,
+        reason_code: input.reason_code.trim().to_string(),
+        notes: input.notes.map(|n| n.trim().to_string()),
+        change: normalize_change(input.action_type, input.change),
+        status,
+        requested_by: actor.user_id,
+        approved_by: decided.then_some(actor.user_id),
+        decided_at: decided.then_some(t),
+        applied_at: (status == ActionStatus::Applied).then_some(t),
+        decision_note: None,
+        created_at: t,
+        updated_at: t,
+    };
+    let current = worker_status(tx, actor.organization_id, action.worker_id).await?;
+    check_precondition(action.action_type, current)?;
+    check_change_refs(tx, actor.organization_id, action.worker_id, &action.change).await?;
+    insert_action(tx, &action).await?;
+    audit::record(
+        tx,
+        actor,
+        "record",
+        ACTION,
+        action.id,
+        None::<&()>,
+        Some(&action),
+    )
+    .await?;
+    Ok(action)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

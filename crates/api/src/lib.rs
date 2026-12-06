@@ -1,7 +1,9 @@
 //! HTTP API under `/api/v1`. Handlers are thin: extract `Auth`, call one
 //! `hrms_store` function, return JSON. All rules live in `hrms_store` / `hrms_core`.
+pub mod client_info;
 pub mod error;
 pub mod extract;
+pub mod pending_registry;
 pub mod routes;
 
 use axum::Router;

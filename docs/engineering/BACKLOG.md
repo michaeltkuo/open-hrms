@@ -40,9 +40,37 @@ Do these before real people's data goes in. WP-110 and WP-111 come first.
 | [WP-115](work-packages/WP-115-web-hardening.md) | Web UI: personnel actions (request / approve / reject / cancel / history on the worker page), edit forms for roles, departments, employers and locations, "Contracting entity" label for contractors, check the Locations form reset | F15 | PPL-8, ROL-1, ORG-1–3 | 3 | 112 | ⬜ |
 | WP-116 | `hrms init` refuses an initialized data dir; login email unique (or org-scoped login) | F11 | — | 1 | — | merged into WP-111 |
 
-## v0.2 Offers & onboarding (to be specified)
-Offer templates · structured pay terms (compensation agreements) · PDF generation · e-signature records ·
-onboarding checklists and state rules (FL, GA) · policies & acknowledgements · document store with confidential files.
+## v0.2 Offers & onboarding
+
+Design shared by every v0.2 WP: [v0.2-design.md](v0.2-design.md) (module map, migration numbers, permissions,
+pending agent actions, public links). The scaffold (permissions, all v0.2 migrations 0009–0019, module stubs,
+`notify`, `ClientInfo`, `insert_action_in_tx`, `Store.files_dir`) is done by the orchestrator first.
+
+| WP | Title | Wave | Depends on | Status |
+|---|---|---|---|---|
+| WP-200 | Scaffold (Rust: done; web routes/nav/stub pages after WP-115) | 0 | v0.1.1 | 🟦 |
+| [WP-201](work-packages/WP-201-rules.md) | Rules tables: federal, FL, GA | A | 200 | ⬜ |
+| [WP-202](work-packages/WP-202-notifications.md) | Notifications + email delivery | A | 200 | ⬜ |
+| [WP-203](work-packages/WP-203-accounts.md) | Accounts: invites, reset, sessions, rate limit, logout | A | 200, 114b | ⬜ |
+| [WP-204](work-packages/WP-204-signatures.md) | E-signature records | A | 200 | ⬜ |
+| [WP-205](work-packages/WP-205-agreements.md) | Compensation agreements (incl. per-unit, commission) | A | 200 | ⬜ |
+| [WP-206](work-packages/WP-206-documents.md) | Document store, confidential files | B | 204 | ⬜ |
+| [WP-207](work-packages/WP-207-import.md) | Bulk CSV import (Patriot profile) | B | 200 | ⬜ |
+| [WP-208](work-packages/WP-208-pending-actions.md) | Pending agent actions | B | 202 | ⬜ |
+| [WP-209](work-packages/WP-209-templates.md) | Templates + merge renderer | B | 204 | ⬜ |
+| [WP-212](work-packages/WP-212-policies.md) | Policies + acknowledgements | C | 204, 209 | ⬜ |
+| [WP-211](work-packages/WP-211-onboarding.md) | Onboarding checklists + forms | C | 201, 206 | ⬜ |
+| [WP-210](work-packages/WP-210-offers.md) | Offers end to end | D | 203–209, 211 | ⬜ |
+| [WP-213](work-packages/WP-213-mcp-v02.md) | MCP tools for v0.2 | E | 210–212 | ⬜ |
+| [WP-214](work-packages/WP-214-web-admin-v02.md) | Web: notifications, users, pending, import, documents, agreements | E | 202–208 | ⬜ |
+| [WP-215](work-packages/WP-215-web-offers-onboarding.md) | Web: templates, offers, onboarding, policies | E | 209–212 | ⬜ |
+| [WP-216](work-packages/WP-216-worker-portal.md) | Web: worker portal + public offer/invite/reset pages | E | 203, 210–212 | ⬜ |
+| WP-217 | Integration: hourly loop also expires offers and sends onboarding reminders; end-to-end smoke test (offer → accept → onboard) | F | all | ⬜ |
+
+### Deferred from the trial (not in v0.1.1)
+- Employees may edit only custom fields marked employee-editable (F16): add with the v0.2 portal or v0.5 permissions.
+- Investigator role has no access until HR cases (v0.5).
+- Manager scoping to their own reports (PLT-2, v0.5).
 
 ## v0.3+
 See PRD §11.

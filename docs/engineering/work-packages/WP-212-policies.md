@@ -44,7 +44,7 @@ title 1..=200, body 1..=100_000.
 ## API
 `GET/POST /policies` · `GET/PATCH /policies/{id}` · `POST /policies/{id}/publish` · `POST /policies/{id}/archive` ·
 `GET /policies/{id}/acknowledgements` · `GET /me/policies` · `POST /policies/{id}/acknowledge` (uses
-`crate::extract::ClientInfo`).
+`crate::client_info::ClientInfo`).
 
 ## Tests (minimum)
 Publish → v1; employee sees it in my_policies; acknowledge v1 ok; again → 409; publish v2 → status shows

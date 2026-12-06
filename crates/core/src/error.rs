@@ -31,6 +31,9 @@ pub enum Error {
     Unauthorized,
     #[error("missing permission: {0}")]
     Forbidden(String),
+    /// Too many attempts (e.g. failed logins); try again later.
+    #[error("too many attempts: {0}")]
+    TooManyRequests(String),
     #[error("internal error: {0}")]
     Internal(String),
 }

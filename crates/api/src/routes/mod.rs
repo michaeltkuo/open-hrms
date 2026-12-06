@@ -14,6 +14,21 @@ pub mod roles; // WP-101
 pub mod system;
 pub mod workers; // WP-103 // WP-105
 
+// v0.2
+pub mod accounts;
+pub mod agreements;
+pub mod documents;
+pub mod imports;
+pub mod notifications;
+pub mod offers;
+pub mod onboarding;
+pub mod pending;
+pub mod policies;
+pub mod public;
+pub mod rules;
+pub mod signatures;
+pub mod templates;
+
 pub fn all() -> Router<AppState> {
     Router::new()
         .merge(system::routes())
@@ -25,4 +40,17 @@ pub fn all() -> Router<AppState> {
         .merge(workers::routes())
         .merge(personnel_actions::routes())
         .merge(custom_fields::routes())
+        .merge(accounts::routes())
+        .merge(agreements::routes())
+        .merge(documents::routes())
+        .merge(imports::routes())
+        .merge(notifications::routes())
+        .merge(offers::routes())
+        .merge(onboarding::routes())
+        .merge(pending::routes())
+        .merge(policies::routes())
+        .merge(public::routes())
+        .merge(rules::routes())
+        .merge(signatures::routes())
+        .merge(templates::routes())
 }

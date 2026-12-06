@@ -21,3 +21,18 @@ pub mod roles; // WP-101
 pub mod workers; // WP-103 // WP-105
 
 pub use error::{Error, FieldError, Result};
+
+// v0.2 (see docs/engineering/v0.2-design.md)
+pub mod accounts;
+pub mod agreements;
+pub mod documents;
+pub mod forms;
+pub mod imports;
+pub mod notifications;
+pub mod offers;
+pub mod onboarding;
+pub mod pending;
+pub mod policies;
+pub mod rules;
+pub mod signatures;
+pub mod templates;

@@ -77,6 +77,30 @@ pub enum Permission {
     AuditRead,
     /// Manage users and API tokens.
     UsersManage,
+    /// Read compensation agreements (pay terms).
+    AgreementsRead,
+    /// Create agreement versions.
+    AgreementsWrite,
+    /// Read offers and templates.
+    OffersRead,
+    /// Draft, send and void offers.
+    OffersWrite,
+    /// Create and edit document templates.
+    TemplatesManage,
+    /// Read onboarding checklists.
+    OnboardingRead,
+    /// Generate checklists, complete employer tasks, waive tasks.
+    OnboardingManage,
+    /// Read non-confidential documents.
+    DocumentsRead,
+    /// Upload and archive documents.
+    DocumentsWrite,
+    /// Read and write confidential files (I-9, identity, medical). Humans only.
+    ConfidentialAccess,
+    /// Create, publish and track policies.
+    PoliciesManage,
+    /// Run bulk imports.
+    ImportsRun,
 }
 
 impl Permission {
@@ -94,6 +118,18 @@ impl Permission {
             Permission::PersonnelActionsApprove => "personnel_actions_approve",
             Permission::AuditRead => "audit_read",
             Permission::UsersManage => "users_manage",
+            Permission::AgreementsRead => "agreements_read",
+            Permission::AgreementsWrite => "agreements_write",
+            Permission::OffersRead => "offers_read",
+            Permission::OffersWrite => "offers_write",
+            Permission::TemplatesManage => "templates_manage",
+            Permission::OnboardingRead => "onboarding_read",
+            Permission::OnboardingManage => "onboarding_manage",
+            Permission::DocumentsRead => "documents_read",
+            Permission::DocumentsWrite => "documents_write",
+            Permission::ConfidentialAccess => "confidential_access",
+            Permission::PoliciesManage => "policies_manage",
+            Permission::ImportsRun => "imports_run",
         }
     }
 
@@ -120,6 +156,18 @@ impl Permission {
             Permission::PersonnelActionsApprove => &[Owner, HrAdmin],
             Permission::AuditRead => &[Owner, HrAdmin],
             Permission::UsersManage => &[Owner],
+            Permission::AgreementsRead => &[Owner, HrAdmin, PayrollAdmin, Accountant],
+            Permission::AgreementsWrite => &[Owner, HrAdmin, PayrollAdmin],
+            Permission::OffersRead => &[Owner, HrAdmin, PayrollAdmin],
+            Permission::OffersWrite => &[Owner, HrAdmin],
+            Permission::TemplatesManage => &[Owner, HrAdmin],
+            Permission::OnboardingRead => &[Owner, HrAdmin, PayrollAdmin, Manager],
+            Permission::OnboardingManage => &[Owner, HrAdmin],
+            Permission::DocumentsRead => &[Owner, HrAdmin, PayrollAdmin],
+            Permission::DocumentsWrite => &[Owner, HrAdmin, PayrollAdmin],
+            Permission::ConfidentialAccess => &[Owner, HrAdmin],
+            Permission::PoliciesManage => &[Owner, HrAdmin],
+            Permission::ImportsRun => &[Owner, HrAdmin],
         }
     }
 
@@ -127,7 +175,10 @@ impl Permission {
     pub fn human_only(self) -> bool {
         matches!(
             self,
-            Permission::SensitiveRead | Permission::SensitiveWrite | Permission::UsersManage
+            Permission::SensitiveRead
+                | Permission::SensitiveWrite
+                | Permission::UsersManage
+                | Permission::ConfidentialAccess
         )
     }
 }
