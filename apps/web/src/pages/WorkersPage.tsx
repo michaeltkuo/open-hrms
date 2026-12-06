@@ -29,7 +29,6 @@ const emptyForm = {
   email: "",
   phone: "",
   worker_type: "employee" as WorkerType,
-  status: "candidate" as WorkerStatus,
   legal_employer_id: "",
   home_location_id: "",
   flsa_status: "non_exempt" as FlsaStatus,
@@ -63,7 +62,8 @@ export function WorkersPage() {
   const create = useMutation({
     mutationFn: () => {
       const isEmployee = form.worker_type === "employee";
-      const body: NewWorker = {
+      // Workers start as candidates; the server refuses any other status (WP-112). Activation is a hire action.
+      const body: Omit<NewWorker, "status"> = {
         legal_first_name: form.legal_first_name,
         legal_middle_name: form.legal_middle_name || null,
         legal_last_name: form.legal_last_name,
@@ -71,7 +71,6 @@ export function WorkersPage() {
         email: form.email || null,
         phone: form.phone || null,
         worker_type: form.worker_type,
-        status: form.status,
         legal_employer_id: employerId,
         home_location_id: form.home_location_id || null,
         flsa_status: isEmployee ? form.flsa_status : null,
@@ -154,11 +153,6 @@ export function WorkersPage() {
             <select value={form.worker_type} onChange={(e) => setForm({ ...form, worker_type: e.target.value as WorkerType })}>
               <option value="employee">Employee</option>
               <option value="contractor">Contractor</option>
-            </select>
-          </Field>
-          <Field label="Status" error={err?.field("status")}>
-            <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as WorkerStatus })}>
-              {STATUSES.map((s) => <option key={s} value={s}>{words(s)}</option>)}
             </select>
           </Field>
           <Field label="Legal employer" error={err?.field("legal_employer_id")}>

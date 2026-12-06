@@ -1,6 +1,7 @@
 //! Personnel action routes (WP-104). Thin handlers over `hrms_store::personnel_actions`.
 //! `GET /workers/{id}/history` lives here too: it is the same list, filtered to one worker.
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -75,16 +76,31 @@ async fn get_action(
     Ok(axum::Json(store::get_action(&s.store, &a, id).await?))
 }
 
+/// Approve takes an optional decision note. An empty body means no note (WP-112).
 async fn approve_action(
     State(s): State<AppState>,
     Auth(a): Auth,
     Path(id): Path<Uuid>,
-    Json(i): Json<DecisionInput>,
+    body: Bytes,
 ) -> Out<PersonnelAction> {
+    let input = decision_input(&body)?;
     let today = Utc::now().date_naive();
     Ok(axum::Json(
-        store::approve_action(&s.store, &a, id, i, today).await?,
+        store::approve_action(&s.store, &a, id, input, today).await?,
     ))
+}
+
+/// Parses an optional decision body: empty or whitespace means `DecisionInput::default()`.
+fn decision_input(body: &[u8]) -> ApiResult<DecisionInput> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(DecisionInput::default());
+    }
+    serde_json::from_slice(body).map_err(|e| {
+        ApiError(Error::Validation(vec![FieldError::new(
+            "_body",
+            e.to_string(),
+        )]))
+    })
 }
 
 async fn reject_action(
@@ -104,14 +120,13 @@ async fn cancel_action(
     Ok(axum::Json(store::cancel_action(&s.store, &a, id).await?))
 }
 
+/// A worker's history. The worker may read their own (WP-112); others need `PersonnelActionsRead`.
 async fn worker_history(
     State(s): State<AppState>,
     Auth(a): Auth,
     Path(id): Path<Uuid>,
 ) -> Out<Vec<PersonnelAction>> {
-    Ok(axum::Json(
-        store::list_actions(&s.store, &a, Some(id), None).await?,
-    ))
+    Ok(axum::Json(store::worker_history(&s.store, &a, id).await?))
 }
 
 #[cfg(test)]
@@ -153,6 +168,15 @@ mod tests {
         })
     }
 
+    /// A change that an active worker can take (a hire is refused once the worker is active).
+    fn role_change(worker_id: &str, effective: &str) -> Value {
+        json!({
+            "worker_id": worker_id, "action_type": "role_change", "effective_date": effective,
+            "reason_code": "promotion",
+            "change": { "flsa_status": "exempt" }
+        })
+    }
+
     #[tokio::test]
     async fn request_approve_apply_over_http() {
         let app = TestApp::new().await;
@@ -180,7 +204,7 @@ mod tests {
         assert_eq!(worker["start_date"], "2020-01-05");
 
         let (s, future) = app
-            .post("/api/v1/personnel-actions", hire(&w, "2099-01-01"))
+            .post("/api/v1/personnel-actions", role_change(&w, "2099-01-01"))
             .await;
         assert_eq!(s, 201, "{future}");
         let future_id = future["id"].as_str().unwrap().to_string();
@@ -203,6 +227,110 @@ mod tests {
         assert_eq!(history.len(), 2);
         assert_eq!(history[0]["effective_date"], "2099-01-01");
         assert_eq!(history[1]["effective_date"], "2020-01-05");
+    }
+
+    #[tokio::test]
+    async fn approve_with_no_body_is_allowed() {
+        let app = TestApp::new().await;
+        let w = candidate(&app).await;
+        let (_, a) = app
+            .post("/api/v1/personnel-actions", hire(&w, "2020-01-05"))
+            .await;
+        let id = a["id"].as_str().unwrap().to_string();
+        let (s, body) = app
+            .request(
+                axum::http::Method::POST,
+                &format!("/api/v1/personnel-actions/{id}/approve"),
+                &app.token,
+                None,
+            )
+            .await;
+        assert_eq!(s, 200, "{body}");
+        assert_eq!(body["status"], "applied");
+        assert!(body["decision_note"].is_null());
+
+        // A body that is not JSON is still a validation error.
+        let other = candidate(&app).await;
+        let (_, b) = app
+            .post("/api/v1/personnel-actions", hire(&other, "2099-01-05"))
+            .await;
+        let id = b["id"].as_str().unwrap().to_string();
+        let (s, body) = app
+            .post(
+                &format!("/api/v1/personnel-actions/{id}/approve"),
+                json!({ "decision_note": 5 }),
+            )
+            .await;
+        assert_eq!(s, 422, "{body}");
+        assert_eq!(body["error"]["code"], "validation");
+    }
+
+    #[tokio::test]
+    async fn employee_reads_own_history_only() {
+        let app = TestApp::new().await;
+        let w = candidate(&app).await;
+        let (_, a) = app
+            .post("/api/v1/personnel-actions", hire(&w, "2020-01-05"))
+            .await;
+        let id = a["id"].as_str().unwrap().to_string();
+        app.post(
+            &format!("/api/v1/personnel-actions/{id}/approve"),
+            json!({}),
+        )
+        .await;
+
+        // An employee linked to the worker, and a second worker they are not linked to.
+        let (s, e) = app
+            .post(
+                "/api/v1/legal-employers",
+                json!({
+                    "name": "Other LLC",
+                    "address": { "line1": "2 Main St", "city": "Orlando", "state": "FL", "postal_code": "32801" }
+                }),
+            )
+            .await;
+        assert_eq!(s, 201, "{e}");
+        let (_, other) = app
+            .post(
+                "/api/v1/workers",
+                json!({
+                    "legal_first_name": "Grace", "legal_last_name": "Hopper",
+                    "worker_type": "employee", "legal_employer_id": e["id"],
+                    "flsa_status": "non_exempt"
+                }),
+            )
+            .await;
+        let other_id = other["id"].as_str().unwrap().to_string();
+
+        let (s, user) = app
+            .post(
+                "/api/v1/users",
+                json!({ "email": "ada-login@test.dev", "display_name": "Ada",
+                        "roles": ["employee"], "worker_id": w }),
+            )
+            .await;
+        assert_eq!(s, 201, "{user}");
+        let (s, tok) = app
+            .post(
+                "/api/v1/tokens",
+                json!({ "user_id": user["id"], "name": "t", "actor_type": "user" }),
+            )
+            .await;
+        assert_eq!(s, 201, "{tok}");
+        let employee = tok["token"].as_str().unwrap().to_string();
+
+        let (s, history) = app
+            .get_as(&format!("/api/v1/workers/{w}/history"), &employee)
+            .await;
+        assert_eq!(s, 200, "{history}");
+        assert_eq!(history.as_array().unwrap().len(), 1);
+
+        let (s, body) = app
+            .get_as(&format!("/api/v1/workers/{other_id}/history"), &employee)
+            .await;
+        assert_eq!(s, 403, "{body}");
+        let (s, _) = app.get_as("/api/v1/personnel-actions", &employee).await;
+        assert_eq!(s, 403);
     }
 
     #[tokio::test]

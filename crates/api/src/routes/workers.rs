@@ -174,6 +174,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn create_must_start_as_candidate() {
+        let app = TestApp::new().await;
+        let e = employer(&app).await;
+        let mut active = employee_body(&e);
+        active["status"] = json!("active");
+        let (s, body) = app.post("/api/v1/workers", active).await;
+        assert_eq!(s, 422, "{body}");
+        assert_eq!(body["error"]["code"], "validation");
+        assert_eq!(body["error"]["fields"][0]["field"], "status");
+
+        let mut ended = employee_body(&e);
+        ended["end_date"] = json!("2026-03-01");
+        let (s, body) = app.post("/api/v1/workers", ended).await;
+        assert_eq!(s, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "end_date");
+
+        let mut candidate = employee_body(&e);
+        candidate["status"] = json!("candidate");
+        let (s, body) = app.post("/api/v1/workers", candidate).await;
+        assert_eq!(s, 201, "{body}");
+    }
+
+    #[tokio::test]
     async fn bad_query_string_uses_error_shape() {
         let app = TestApp::new().await;
         let (s, body) = app.get("/api/v1/workers?status=retired").await;

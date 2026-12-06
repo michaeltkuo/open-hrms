@@ -475,14 +475,16 @@ pub async fn update_worker_profile(
     Ok(after)
 }
 
-/// Applies an employment change to a worker inside the caller's transaction. Does **not** commit.
-/// The caller checks permissions (personnel actions, WP-104). Audited as `employment_change`.
-pub async fn apply_employment_change(
+/// Computes the worker after `change` and runs every check, without writing. Returns `(before, after)`.
+///
+/// Personnel approval calls this too (WP-112), so a change that would fail on its effective date fails
+/// at approval instead. The caller's transaction is used for the reads.
+pub async fn preview_employment_change(
     tx: &mut Tx,
     actor: &Actor,
     worker_id: Uuid,
-    change: EmploymentChange,
-) -> Result<Worker> {
+    change: &EmploymentChange,
+) -> Result<(Worker, Worker)> {
     let before = load_worker(tx, actor.organization_id, worker_id).await?;
     let mut after = before.clone();
     if let Some(v) = change.worker_type {
@@ -509,7 +511,7 @@ pub async fn apply_employment_change(
     if let Some(v) = change.contractor_entity {
         after.contractor_entity = v;
     }
-    if let Some(v) = change.business_name {
+    if let Some(v) = change.business_name.clone() {
         after.business_name = v;
     }
     if let Some(v) = change.start_date {
@@ -528,6 +530,18 @@ pub async fn apply_employment_change(
         after.manager_id,
     )
     .await?;
+    Ok((before, after))
+}
+
+/// Applies an employment change to a worker inside the caller's transaction. Does **not** commit.
+/// The caller checks permissions (personnel actions, WP-104). Audited as `employment_change`.
+pub async fn apply_employment_change(
+    tx: &mut Tx,
+    actor: &Actor,
+    worker_id: Uuid,
+    change: EmploymentChange,
+) -> Result<Worker> {
+    let (before, mut after) = preview_employment_change(tx, actor, worker_id, &change).await?;
     after.updated_at = now();
     update_worker_row(tx, &after).await?;
     audit::record(
@@ -846,6 +860,23 @@ mod tests {
         authenticate(store, &t).await.unwrap()
     }
 
+    /// Activates a candidate directly, as a hire would. Tests only: real hires go through personnel actions.
+    async fn hire_in_place(store: &Store, owner: &Actor, id: Uuid) {
+        let mut tx = store.begin().await.unwrap();
+        apply_employment_change(
+            &mut tx,
+            owner,
+            id,
+            EmploymentChange {
+                status: Some(WorkerStatus::Active),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     fn fields(r: Result<impl std::fmt::Debug>) -> Vec<String> {
         let Err(Error::Validation(errs)) = r else {
             panic!("expected validation error, got {r:?}")
@@ -907,17 +938,17 @@ mod tests {
         .unwrap();
 
         let mut ada = new_worker(e.id, "Ada", "Lovelace");
-        ada.status = WorkerStatus::Active;
         ada.home_location_id = Some(loc.id);
         ada.preferred_name = Some("Countess".into());
-        create_worker(&store, &owner, ada).await.unwrap();
+        let ada = create_worker(&store, &owner, ada).await.unwrap();
+        hire_in_place(&store, &owner, ada.id).await;
 
         let mut grace = new_worker(e.id, "Grace", "Hopper");
         grace.worker_type = WorkerType::Contractor;
         grace.flsa_status = None;
         grace.contractor_entity = Some(ContractorEntity::Individual);
-        grace.status = WorkerStatus::Active;
-        create_worker(&store, &owner, grace).await.unwrap();
+        let grace = create_worker(&store, &owner, grace).await.unwrap();
+        hire_in_place(&store, &owner, grace.id).await;
 
         let mut alan = new_worker(e.id, "Alan", "Turing");
         alan.email = Some("alan@x.dev".into());
@@ -988,6 +1019,37 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn workers_are_created_as_candidates_only() {
+        let (store, owner) = setup().await;
+        let e = employer(&store, &owner).await;
+        let mut active = new_worker(e.id, "Ada", "Lovelace");
+        active.status = WorkerStatus::Active;
+        assert_eq!(
+            fields(create_worker(&store, &owner, active).await),
+            ["status"]
+        );
+        let mut terminated = new_worker(e.id, "Ada", "Lovelace");
+        terminated.status = WorkerStatus::Terminated;
+        terminated.end_date = Some(NaiveDate::from_ymd_opt(2026, 3, 1).unwrap());
+        assert_eq!(
+            fields(create_worker(&store, &owner, terminated).await),
+            ["status", "end_date"]
+        );
+        // Nothing was written.
+        assert!(
+            list_workers(&store, &owner, &WorkerFilter::default())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // A candidate with a planned start date is fine.
+        let w = create_worker(&store, &owner, new_worker(e.id, "Ada", "Lovelace"))
+            .await
+            .unwrap();
+        assert_eq!(w.status, WorkerStatus::Candidate);
     }
 
     #[tokio::test]

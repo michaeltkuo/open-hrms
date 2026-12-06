@@ -427,8 +427,21 @@ fn check_employment(v: &mut Validator, r: &EmploymentRules) {
 }
 
 /// Validates a new worker: identity, contact, address and employment rules.
+///
+/// Workers always start as candidates (WP-112): activation is a hire action, and an end date is set by a
+/// termination action, so `status` must be `Candidate` and `end_date` must be absent.
 pub fn validate_new_worker(input: &NewWorker) -> Result<()> {
     let mut v = Validator::new();
+    v.check(
+        input.status == WorkerStatus::Candidate,
+        "status",
+        "new workers start as candidates; use a hire action to activate",
+    );
+    v.check(
+        input.end_date.is_none(),
+        "end_date",
+        "set by a termination action",
+    );
     v.required("legal_first_name", &input.legal_first_name, 100);
     check_opt_text(
         &mut v,
@@ -722,18 +735,41 @@ mod tests {
     }
 
     #[test]
-    fn end_before_start_rejected() {
-        let w = NewWorker {
-            start_date: NaiveDate::from_ymd_opt(2026, 3, 1),
-            end_date: NaiveDate::from_ymd_opt(2026, 2, 28),
+    fn new_workers_start_as_candidates_without_an_end_date() {
+        for status in [
+            WorkerStatus::Onboarding,
+            WorkerStatus::Active,
+            WorkerStatus::Inactive,
+            WorkerStatus::Terminated,
+        ] {
+            let w = NewWorker {
+                status,
+                ..employee()
+            };
+            assert_eq!(fields(validate_new_worker(&w)), ["status"], "{status:?}");
+        }
+        let ended = NewWorker {
+            end_date: NaiveDate::from_ymd_opt(2026, 3, 1),
             ..employee()
         };
-        assert_eq!(fields(validate_new_worker(&w)), ["end_date"]);
-        let same_day = NewWorker {
+        assert_eq!(fields(validate_new_worker(&ended)), ["end_date"]);
+        let both = NewWorker {
+            status: WorkerStatus::Terminated,
             end_date: NaiveDate::from_ymd_opt(2026, 3, 1),
-            ..w
+            ..employee()
         };
-        assert!(validate_new_worker(&same_day).is_ok());
+        assert_eq!(fields(validate_new_worker(&both)), ["status", "end_date"]);
+    }
+
+    #[test]
+    fn end_before_start_rejected() {
+        // Checked on the whole record (validate_employment): a new worker has no end date.
+        let mut w = worker();
+        w.start_date = NaiveDate::from_ymd_opt(2026, 3, 1);
+        w.end_date = NaiveDate::from_ymd_opt(2026, 2, 28);
+        assert_eq!(fields(validate_employment(&w)), ["end_date"]);
+        w.end_date = NaiveDate::from_ymd_opt(2026, 3, 1);
+        assert!(validate_employment(&w).is_ok());
     }
 
     #[test]

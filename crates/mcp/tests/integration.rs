@@ -258,7 +258,7 @@ async fn every_tool_works_against_the_real_api() {
         "create_worker",
         json!({
             "legal_first_name": "Ana", "legal_last_name": "Lopez", "email": "ana@example.com",
-            "worker_type": "contractor", "contractor_entity": "individual", "status": "active",
+            "worker_type": "contractor", "contractor_entity": "individual",
             "legal_employer_id": eid, "home_location_id": loc["id"], "department_id": dept["id"]
         }),
     )
@@ -277,7 +277,7 @@ async fn every_tool_works_against_the_real_api() {
     let found = tool(
         &c,
         "list_workers",
-        json!({ "q": "ana", "worker_type": "contractor", "status": "active" }),
+        json!({ "q": "ana", "worker_type": "contractor", "status": "candidate" }),
     )
     .await;
     assert_eq!(found.as_array().unwrap().len(), 1);
