@@ -16,7 +16,13 @@ Each entry names the work package (WP) that delivered it; specs are in
 ### Changed
 - Dependencies: argon2 0.6 (password hashing) and chacha20poly1305 0.11 (field encryption). Existing password hashes and encrypted fields still work; tests now check data written by v0.1.0.
 
+### Security
+- Agent tokens can no longer read or write sensitive data (TIN, date of birth, bank), create tokens, or create users, even for their own worker record (WP-111).
+- A user can only be linked to an existing worker in the same organization, and only one user per worker. Emails are unique across organizations, and login ignores case (WP-111).
+
 ### Fixed
+- Parallel writes no longer fail with "database is locked" (HTTP 500). Writers now wait for each other, and a test runs 16 writers at once (WP-110).
+- `hrms init` refuses a data directory that already holds an organization (WP-111).
 - CI: the changelog check now re-runs when a PR is labeled or unlabeled and reads labels live, so adding `skip-changelog` (and re-running) clears it. The `dependencies` and `skip-changelog` labels Dependabot applies now exist in the repository.
 
 ## [0.1.0] - 2026-12-05
