@@ -102,6 +102,29 @@ fn validate_new_user(input: &NewUser) -> Result<()> {
     v.finish()
 }
 
+/// True when any user in any organization already has this email (compared lowercase).
+/// Emails are unique across organizations, so a person can sign in with one email alone.
+async fn email_in_use<'e, E>(exec: E, email: &str) -> Result<bool>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let found: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM users WHERE lower(email) = ? LIMIT 1")
+            .bind(email)
+            .fetch_optional(exec)
+            .await
+            .map_err(db_err)?;
+    Ok(found.is_some())
+}
+
+/// Number of organizations in the database. `hrms init` refuses to run when this is above zero.
+pub async fn organization_count(store: &Store) -> Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
+        .fetch_one(&store.pool)
+        .await
+        .map_err(db_err)
+}
+
 async fn load_roles(store: &Store, user_id: Uuid) -> Result<Vec<AccessRole>> {
     let rows: Vec<(String,)> =
         sqlx::query_as("SELECT role FROM user_roles WHERE user_id = ? ORDER BY role")
@@ -135,6 +158,10 @@ pub async fn init_organization(store: &Store, org_name: &str, owner: NewUser) ->
     let mut v = Validator::new();
     v.required("organization_name", org_name, 200);
     v.finish()?;
+    // Checked before the organization row exists, so a rejected owner leaves no empty organization.
+    if email_in_use(&store.pool, &owner.email.trim().to_lowercase()).await? {
+        return Err(Error::Conflict("email already in use".into()));
+    }
     let org_id = new_id();
     sqlx::query("INSERT INTO organizations (id, name, created_at) VALUES (?, ?, ?)")
         .bind(org_id)
@@ -174,16 +201,48 @@ pub async fn init_organization(store: &Store, org_name: &str, owner: NewUser) ->
 pub async fn create_user(store: &Store, actor: &Actor, input: NewUser) -> Result<User> {
     actor.require(Permission::UsersManage)?;
     validate_new_user(&input)?;
+    let email = input.email.trim().to_lowercase();
     let password_hash = input.password.as_deref().map(hash_password).transpose()?;
     let id = new_id();
+    // The checks and the insert share one BEGIN IMMEDIATE transaction, so two requests
+    // cannot both link the same worker or claim the same email.
     let mut tx = store.begin().await?;
+    if email_in_use(&mut *tx, &email).await? {
+        return Err(Error::Conflict("email already in use".into()));
+    }
+    if let Some(worker_id) = input.worker_id {
+        let exists: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM workers WHERE id = ? AND organization_id = ?")
+                .bind(worker_id)
+                .bind(actor.organization_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_err)?;
+        if exists.is_none() {
+            return Err(Error::Validation(vec![hrms_core::FieldError::new(
+                "worker_id",
+                "does not exist",
+            )]));
+        }
+        let linked: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM users WHERE worker_id = ? AND organization_id = ? LIMIT 1",
+        )
+        .bind(worker_id)
+        .bind(actor.organization_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        if linked.is_some() {
+            return Err(Error::Conflict("worker already has a user".into()));
+        }
+    }
     sqlx::query(
         "INSERT INTO users (id, organization_id, email, display_name, password_hash, worker_id, active, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
     )
     .bind(id)
     .bind(actor.organization_id)
-    .bind(input.email.trim().to_lowercase())
+    .bind(&email)
     .bind(input.display_name.trim())
     .bind(password_hash)
     .bind(input.worker_id)
@@ -252,6 +311,9 @@ pub async fn create_token(
     name: &str,
     actor_type: ActorType,
 ) -> Result<String> {
+    if actor.actor_type == ActorType::Agent {
+        return Err(Error::Forbidden("agent tokens cannot create tokens".into()));
+    }
     if actor.user_id != user_id {
         actor.require(Permission::UsersManage)?;
     }
@@ -318,31 +380,39 @@ pub async fn authenticate(store: &Store, token: &str) -> Result<Actor> {
 }
 
 /// Email + password sign-in. Returns a new `user` token.
-/// v0.1 is single-organization per database, so email alone identifies the user.
+/// Emails are compared lowercase. Legacy databases may hold one email for several users,
+/// so every active match is tried and the first whose password verifies wins.
 pub async fn login(store: &Store, email: &str, password: &str) -> Result<String> {
-    let row: Option<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
-        "SELECT id, organization_id, password_hash FROM users WHERE email = ? AND active = 1 LIMIT 1",
+    let rows: Vec<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT id, organization_id, password_hash FROM users
+         WHERE lower(email) = ? AND active = 1 ORDER BY created_at",
     )
     .bind(email.trim().to_lowercase())
-    .fetch_optional(&store.pool)
+    .fetch_all(&store.pool)
     .await
     .map_err(db_err)?;
-    let Some((user_id, org_id, Some(hash))) = row else {
-        return Err(Error::Unauthorized);
-    };
-    let parsed = PasswordHash::new(&hash).map_err(Error::internal)?;
-    Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .map_err(|_| Error::Unauthorized)?;
-    let roles = load_roles(store, user_id).await?;
-    let actor = Actor {
-        user_id,
-        organization_id: org_id,
-        actor_type: ActorType::User,
-        roles,
-        worker_id: None,
-    };
-    create_token(store, &actor, user_id, "session", ActorType::User).await
+    for (user_id, org_id, hash) in rows {
+        let Some(hash) = hash else { continue };
+        let Ok(parsed) = PasswordHash::new(&hash) else {
+            continue;
+        };
+        if Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_err()
+        {
+            continue;
+        }
+        let roles = load_roles(store, user_id).await?;
+        let actor = Actor {
+            user_id,
+            organization_id: org_id,
+            actor_type: ActorType::User,
+            roles,
+            worker_id: None,
+        };
+        return create_token(store, &actor, user_id, "session", ActorType::User).await;
+    }
+    Err(Error::Unauthorized)
 }
 
 #[cfg(test)]
@@ -411,5 +481,266 @@ mod tests {
             authenticate(&store, &t).await.unwrap().actor_type,
             ActorType::Agent
         );
+    }
+
+    fn sample_user(email: &str, worker_id: Option<Uuid>) -> NewUser {
+        NewUser {
+            email: email.into(),
+            display_name: "Someone".into(),
+            password: None,
+            roles: vec![AccessRole::Employee],
+            worker_id,
+        }
+    }
+
+    fn sample_worker(employer_id: Uuid) -> hrms_core::workers::NewWorker {
+        use hrms_core::workers::{FlsaStatus, NewWorker, WorkerStatus, WorkerType};
+        NewWorker {
+            legal_first_name: "Ada".into(),
+            legal_middle_name: None,
+            legal_last_name: "Lovelace".into(),
+            preferred_name: None,
+            email: None,
+            phone: None,
+            address: None,
+            custom_fields: Default::default(),
+            worker_type: WorkerType::Employee,
+            status: WorkerStatus::Candidate,
+            legal_employer_id: employer_id,
+            home_location_id: None,
+            department_id: None,
+            manager_id: None,
+            flsa_status: Some(FlsaStatus::NonExempt),
+            contractor_entity: None,
+            business_name: None,
+            start_date: None,
+            end_date: None,
+        }
+    }
+
+    async fn new_worker(store: &Store, owner: &Actor) -> Uuid {
+        use hrms_core::organization::{Address, NewLegalEmployer};
+        let employer = crate::organization::create_legal_employer(
+            store,
+            owner,
+            NewLegalEmployer {
+                name: "Studio LLC".into(),
+                ein: None,
+                address: Address {
+                    line1: "1 Main St".into(),
+                    line2: None,
+                    city: "Orlando".into(),
+                    state: "FL".into(),
+                    postal_code: "32801".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        crate::workers::create_worker(store, owner, sample_worker(employer.id))
+            .await
+            .unwrap()
+            .id
+    }
+
+    fn fields(r: Result<impl std::fmt::Debug>) -> Vec<String> {
+        let Err(Error::Validation(errs)) = r else {
+            panic!("expected validation error, got {r:?}")
+        };
+        errs.into_iter().map(|e| e.field).collect()
+    }
+
+    #[tokio::test]
+    async fn agent_token_cannot_create_tokens_users_or_read_sensitive() {
+        let (store, owner) = crate::testing::setup().await;
+        let worker_id = new_worker(&store, &owner).await;
+        // A user linked to the worker, with an agent token.
+        let linked = create_user(
+            &store,
+            &owner,
+            NewUser {
+                worker_id: Some(worker_id),
+                ..sample_user("linked@test.dev", None)
+            },
+        )
+        .await
+        .unwrap();
+        let linked_agent_token =
+            create_token(&store, &owner, linked.id, "claude", ActorType::Agent)
+                .await
+                .unwrap();
+        let linked_agent = authenticate(&store, &linked_agent_token).await.unwrap();
+        assert!(linked_agent.is_self(worker_id));
+
+        let owner_agent_token =
+            create_token(&store, &owner, owner.user_id, "claude", ActorType::Agent)
+                .await
+                .unwrap();
+        let owner_agent = authenticate(&store, &owner_agent_token).await.unwrap();
+        assert!(owner_agent.roles.contains(&AccessRole::Owner));
+
+        for agent in [&owner_agent, &linked_agent] {
+            assert!(matches!(
+                create_token(&store, agent, agent.user_id, "x", ActorType::User).await,
+                Err(Error::Forbidden(_))
+            ));
+            assert!(matches!(
+                create_user(&store, agent, sample_user("new@test.dev", None)).await,
+                Err(Error::Forbidden(_))
+            ));
+            assert!(matches!(
+                crate::workers::get_sensitive(&store, agent, worker_id).await,
+                Err(Error::Forbidden(_))
+            ));
+            assert!(matches!(
+                crate::workers::set_sensitive(
+                    &store,
+                    agent,
+                    worker_id,
+                    hrms_core::workers::SensitiveData::default()
+                )
+                .await,
+                Err(Error::Forbidden(_))
+            ));
+        }
+        // The same linked person, signed in as a user, reads their own data.
+        let human = create_token(&store, &owner, linked.id, "web", ActorType::User)
+            .await
+            .unwrap();
+        let human = authenticate(&store, &human).await.unwrap();
+        assert!(
+            crate::workers::get_sensitive(&store, &human, worker_id)
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn create_user_checks_worker_link() {
+        let (store, owner) = crate::testing::setup().await;
+        let missing = create_user(
+            &store,
+            &owner,
+            sample_user("a@test.dev", Some(Uuid::now_v7())),
+        )
+        .await;
+        assert_eq!(fields(missing), ["worker_id"]);
+
+        let worker_id = new_worker(&store, &owner).await;
+        create_user(&store, &owner, sample_user("b@test.dev", Some(worker_id)))
+            .await
+            .unwrap();
+        let second = create_user(&store, &owner, sample_user("c@test.dev", Some(worker_id))).await;
+        assert!(matches!(second, Err(Error::Conflict(m)) if m == "worker already has a user"));
+    }
+
+    #[tokio::test]
+    async fn create_user_rejects_worker_from_another_organization() {
+        let (store, owner) = crate::testing::setup().await;
+        let other_worker = {
+            let other = init_organization(&store, "Other", sample_user("o@other.dev", None))
+                .await
+                .unwrap();
+            let other = authenticate(&store, &other.token).await.unwrap();
+            new_worker(&store, &other).await
+        };
+        let r = create_user(
+            &store,
+            &owner,
+            sample_user("x@test.dev", Some(other_worker)),
+        )
+        .await;
+        assert_eq!(fields(r), ["worker_id"]);
+    }
+
+    #[tokio::test]
+    async fn emails_are_unique_across_organizations_and_case_insensitive() {
+        let (store, owner) = crate::testing::setup().await;
+        create_user(&store, &owner, sample_user("Dup@Example.com", None))
+            .await
+            .unwrap();
+        let same_case = create_user(&store, &owner, sample_user("dup@example.com", None)).await;
+        assert!(matches!(same_case, Err(Error::Conflict(m)) if m == "email already in use"));
+
+        // A second organization may not reuse an email from the first.
+        let second =
+            init_organization(&store, "Second", sample_user("DUP@example.com", None)).await;
+        assert!(matches!(second, Err(Error::Conflict(m)) if m == "email already in use"));
+        // And the rejected organization was not left behind.
+        assert_eq!(organization_count(&store).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn login_ignores_email_case() {
+        let store = Store::memory().await.unwrap();
+        init_organization(
+            &store,
+            "Studio",
+            NewUser {
+                email: "Owner@Example.com".into(),
+                display_name: "Owner".into(),
+                password: Some("correct horse battery".into()),
+                roles: vec![],
+                worker_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let t = login(&store, "  OWNER@example.COM ", "correct horse battery")
+            .await
+            .unwrap();
+        assert!(authenticate(&store, &t).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn login_tries_every_account_with_the_email() {
+        let store = Store::memory().await.unwrap();
+        // Legacy data: the same email in two organizations, with different passwords.
+        init_organization(
+            &store,
+            "First",
+            NewUser {
+                email: "shared@example.com".into(),
+                display_name: "First".into(),
+                password: Some("first password 1".into()),
+                roles: vec![],
+                worker_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let org2 = new_id();
+        sqlx::query("INSERT INTO organizations (id, name, created_at) VALUES (?, ?, ?)")
+            .bind(org2)
+            .bind("Second")
+            .bind(now())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO users (id, organization_id, email, display_name, password_hash, worker_id, active, created_at)
+             VALUES (?, ?, ?, ?, ?, NULL, 1, ?)",
+        )
+        .bind(new_id())
+        .bind(org2)
+        .bind("shared@example.com")
+        .bind("Second")
+        .bind(hash_password("second password 2").unwrap())
+        .bind(now())
+        .execute(&store.pool)
+        .await
+        .unwrap();
+
+        let t = login(&store, "shared@example.com", "second password 2")
+            .await
+            .unwrap();
+        assert_eq!(
+            authenticate(&store, &t).await.unwrap().organization_id,
+            org2
+        );
+        assert!(matches!(
+            login(&store, "shared@example.com", "wrong password!").await,
+            Err(Error::Unauthorized)
+        ));
     }
 }

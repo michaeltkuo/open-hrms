@@ -547,7 +547,7 @@ pub async fn apply_employment_change(
 
 /// Sensitive access: the permission, or the worker themself.
 fn sensitive_access(actor: &Actor, id: Uuid, p: Permission) -> Result<()> {
-    if actor.is_self(id) {
+    if actor.is_self(id) && actor.is_human() {
         Ok(())
     } else {
         actor.require(p)
