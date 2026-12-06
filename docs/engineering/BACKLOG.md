@@ -54,8 +54,8 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | [WP-203](work-packages/WP-203-accounts.md) | Accounts: invites, reset, sessions, rate limit, logout | A | 200, 114b | ⬜ |
 | [WP-204](work-packages/WP-204-signatures.md) | E-signature records | A | 200 | ✅ |
 | [WP-205](work-packages/WP-205-agreements.md) | Compensation agreements (incl. per-unit, commission) | A | 200 | ✅ |
-| [WP-206](work-packages/WP-206-documents.md) | Document store, confidential files | B | 204 | ⬜ |
-| [WP-207](work-packages/WP-207-import.md) | Bulk CSV import (Patriot profile) | B | 200 | ⬜ |
+| [WP-206](work-packages/WP-206-documents.md) | Document store, confidential files | B | 204 | ✅ |
+| [WP-207](work-packages/WP-207-import.md) | Bulk CSV import (Patriot profile) | B | 200 | ✅ |
 | [WP-208](work-packages/WP-208-pending-actions.md) | Pending agent actions | B | 202 | ✅ |
 | [WP-209](work-packages/WP-209-templates.md) | Templates + merge renderer | B | 204 | ✅ |
 | [WP-212](work-packages/WP-212-policies.md) | Policies + acknowledgements | C | 204, 209 | ⬜ |
@@ -82,13 +82,13 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | WP | Title | Depends on | Status |
 |---|---|---|---|
 | WP-300 | Scaffold: design, permissions, stubs, time helpers, webhook emit | — | ✅ |
-| [WP-301](work-packages/WP-301-pay-periods.md) | Pay schedules + periods | — | ⬜ |
+| [WP-301](work-packages/WP-301-pay-periods.md) | Pay schedules + periods | — | ✅ |
 | [WP-302](work-packages/WP-302-scheduling.md) | Events, shifts, assignments | — | ⬜ |
 | [WP-303](work-packages/WP-303-shift-board.md) | Shift board: claim, request, drop, swap, contractor gig offers | 302 | ⬜ |
 | [WP-304](work-packages/WP-304-conflicts.md) | Conflict + minor-worker checks | 302 | ⬜ |
 | [WP-305](work-packages/WP-305-time-entries.md) | Time clock + entries | — | ⬜ |
 | [WP-306](work-packages/WP-306-timesheets.md) | Timesheets per pay period | 301, 305 | ⬜ |
-| [WP-307](work-packages/WP-307-overtime.md) | Overtime + regular-rate engine (pure) | — | ⬜ |
+| [WP-307](work-packages/WP-307-overtime.md) | Overtime + regular-rate engine (pure) | — | ✅ |
 | [WP-308](work-packages/WP-308-work-logs.md) | Contractor work logs | — | ⬜ |
 | [WP-309](work-packages/WP-309-webhooks.md) | Webhooks: subscriptions + signed delivery | 300 | ⬜ |
 | [WP-310](work-packages/WP-310-mcp-v03.md) | MCP tools v0.3 | 301–309 | ⬜ |

@@ -21,6 +21,10 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Compensation agreements: versioned pay terms per worker with one or more pay lines (hourly, per event, per shift, daily, salary, project fee, per unit such as "$0.50 per image", or commission as a percentage of booked or collected revenue with an optional draw). Warnings for pay below minimum wage, per-event pay without overtime handling, and salary for contractors (WP-205).
 - Notifications: in-app notifications per user (`/notifications`) and an email outbox delivered every 30 seconds. `HRMS_MAIL` chooses the delivery mode: `log` (the default), `file:/dir` (writes .eml files), or an `smtp://`/`smtps://` URL. Failed emails retry up to 5 times, and admins can see and retry them (`/email-outbox`) (WP-202).
 - E-signature records: consent, typed name, timestamp, IP, browser and a SHA-256 hash of the exact document, with a printable certificate (WP-204).
+- Document store: upload files per worker or for the company (offer letters, I-9, tax forms, certificates, policies), encrypted at rest, with confidential categories only owners and HR admins can see, expiry dates and an "expiring soon" list (`/documents`) (WP-206).
+- Bulk import of workers from CSV with a dry run, per-row errors, duplicate detection, saved column mappings and a built-in profile for a Patriot employee export (unverified; check against your own file) (`/imports/workers`) (WP-207).
+- Pay schedules (weekly, biweekly, semi-monthly, monthly) and generated pay periods with pay dates (`/pay-schedules`) (WP-301).
+- Overtime engine: weekly overtime after 40 hours using the FLSA regular rate, so flat per-event pay and bonuses raise the overtime rate, with a plain-language explanation of each calculation (WP-307).
 - Pending agent actions: when an AI agent approves a personnel action, the approval waits as a pending action (HTTP 202) until a person with the right permission approves or rejects it (`/pending-actions`). Approvers are notified (WP-208).
 - Document templates with merge fields (worker name, role, pay, start date, …), a W-2 offer letter and a 1099 contractor agreement to start from, and a preview (`/templates`) (WP-209).
 
@@ -45,6 +49,9 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Transfers and new records refuse inactive employers, locations and departments, a location from another employer, a terminated manager, and reporting cycles (WP-113).
 
 ### Fixed
+- Input checks: unknown fields in request bodies are rejected; optional text is trimmed and blank becomes empty; control characters, impossible dates (before 1900 or after 2100), malformed emails and links, and amounts over $1,000,000 are refused; a custom field can't reuse a built-in field's name (WP-114a).
+- Errors: bad ids and query values return the standard JSON 422; duplicate names (ignoring case and accents' letter case) return 409 with a plain message instead of a database error; legal employers can't share a name or an active EIN; token names are 1–100 characters (WP-114b).
+- `GET /workers`, `/personnel-actions` and `/audit` take `limit` and `offset` and return the total in `X-Total-Count` (WP-114b).
 - Departments: sending `null` now clears the parent or code, and a department can't be active under an inactive parent (WP-113).
 - `POST /personnel-actions/{id}/approve` accepts an empty body (WP-112).
 - Parallel writes no longer fail with "database is locked" (HTTP 500). Writers now wait for each other, and a test runs 16 writers at once (WP-110).
