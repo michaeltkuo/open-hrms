@@ -4,7 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use hrms_core::Error;
-use hrms_core::auth::Actor;
+use hrms_core::auth::{Actor, Permission};
 use hrms_core::personnel_actions::DecisionInput;
 use hrms_store::personnel_actions as personnel;
 use serde::Deserialize;
@@ -26,6 +26,14 @@ pub type Executor =
 pub fn executor(kind: &str) -> Option<Executor> {
     match kind {
         PERSONNEL_ACTION_APPROVE => Some(approve_personnel_action),
+        _ => None,
+    }
+}
+
+/// The permission a person needs to approve or reject a pending action of `kind`.
+pub fn required_permission(kind: &str) -> Option<Permission> {
+    match kind {
+        PERSONNEL_ACTION_APPROVE => Some(Permission::PersonnelActionsApprove),
         _ => None,
     }
 }

@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Auth, Json};
-use crate::pending_registry::executor;
+use crate::pending_registry::{executor, required_permission};
 
 type Out<T> = ApiResult<axum::Json<T>>;
 
@@ -75,6 +75,9 @@ async fn approve(
         ))
         .into());
     }
+    if let Some(p) = required_permission(&pending.kind) {
+        a.require(p)?;
+    }
     let Some(run) = executor(&pending.kind) else {
         let error = format!("no executor for kind {}", pending.kind);
         store::decide(&s.store, &a, id, Decision::Failed { error }).await?;
@@ -88,6 +91,8 @@ async fn approve(
         Ok(result) => Ok(axum::Json(
             store::decide(&s.store, &a, id, Decision::Approved { result }).await?,
         )),
+        // A permission refusal is about this person, not the action: leave it pending for someone else.
+        Err(ApiError(e @ Error::Forbidden(_))) => Err(ApiError(e)),
         Err(ApiError(e)) => {
             store::decide(
                 &s.store,
@@ -116,6 +121,10 @@ async fn reject(
     Json(b): Json<RejectBody>,
 ) -> Out<PendingAction> {
     let note = b.note.unwrap_or_default();
+    let pending = store::get_pending(&s.store, &a, id).await?;
+    if let Some(p) = required_permission(&pending.kind) {
+        a.require(p)?;
+    }
     Ok(axum::Json(
         store::decide(&s.store, &a, id, Decision::Rejected { note }).await?,
     ))
