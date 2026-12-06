@@ -1,0 +1,13 @@
+{
+  "code": "US",
+  "minimum_wage": [
+    {"effective": "2009-07-24", "cents": 725, "tipped_cents": 213, "source": "29 U.S.C. 206; DOL"}
+  ],
+  "overtime": {"weekly_hours": 40, "daily_hours": null, "source": "29 U.S.C. 207"},
+  "new_hire_report_days": null,
+  "everify": null,
+  "withholding_form": "W-4",
+  "separation_notice": null,
+  "retention_years": {"payroll": 3, "time_cards": 2, "i9_after_hire": 3, "i9_after_end": 1, "personnel_file": 3},
+  "verify": []
+}
