@@ -13,9 +13,11 @@ pub struct Validator {
     errors: Vec<FieldError>,
 }
 
-/// True when the text holds a control character (including NUL, tab and newline).
+/// True when the text holds a control character other than tab, newline or carriage return (which
+/// multi-line text such as notes and template bodies needs).
 fn has_control(s: &str) -> bool {
-    s.chars().any(char::is_control)
+    s.chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
 impl Validator {
@@ -174,9 +176,9 @@ mod tests {
             errors_of(|v| v.required("f", "a\0b", 10))[0].message,
             "contains control characters"
         );
-        assert_eq!(
-            errors_of(|v| v.required("f", "a\nb", 10))[0].message,
-            "contains control characters"
+        assert!(
+            errors_of(|v| v.required("f", "a\nb\tc", 10)).is_empty(),
+            "multi-line text is allowed"
         );
         assert!(errors_of(|v| v.required("f", " ok ", 10)).is_empty());
     }
