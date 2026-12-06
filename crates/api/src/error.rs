@@ -36,6 +36,8 @@ impl IntoResponse for ApiError {
         };
         let message = match &self.0 {
             Error::Internal(_) => "internal error".to_string(),
+            // The bare text: "name already in use", not "conflict: name already in use".
+            Error::Conflict(m) => m.clone(),
             e => e.to_string(),
         };
         (

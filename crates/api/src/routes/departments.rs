@@ -2,7 +2,7 @@
 //! list = GET /departments (?include_inactive=true), create = POST /departments (201),
 //! get = GET /departments/{id}, update = PATCH /departments/{id}.
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use hrms_core::departments::*;
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::ApiResult;
-use crate::extract::{Auth, Json};
+use crate::extract::{Auth, Json, Path, Query};
 
 type Out<T> = ApiResult<axum::Json<T>>;
 type Created<T> = ApiResult<(StatusCode, axum::Json<T>)>;
@@ -253,5 +253,25 @@ mod tests {
             .await;
         assert_eq!(status, 403, "{body}");
         assert_eq!(body["error"]["code"], "forbidden");
+    }
+
+    #[tokio::test]
+    async fn department_code_is_unique_ignoring_case() {
+        let app = TestApp::new().await;
+        let (status, body) = app
+            .post(
+                "/api/v1/departments",
+                json!({ "name": "Ops", "code": "ab" }),
+            )
+            .await;
+        assert_eq!(status, 201, "{body}");
+        let (status, body) = app
+            .post(
+                "/api/v1/departments",
+                json!({ "name": "Sales", "code": "AB" }),
+            )
+            .await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["error"]["message"], "code already in use");
     }
 }

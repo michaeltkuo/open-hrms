@@ -2,9 +2,9 @@
 //! `GET /workers/{id}/history` lives here too: it is the same list, filtered to one worker.
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::{get, post};
 use chrono::Utc;
 use hrms_core::personnel_actions::{
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::{ApiError, ApiResult};
-use crate::extract::{Auth, Json};
+use crate::extract::{Auth, Json, PageQuery, Path, Query, paged_json};
 
 type Out<T> = ApiResult<axum::Json<T>>;
 type Created<T> = ApiResult<(StatusCode, axum::Json<T>)>;
@@ -39,22 +39,17 @@ struct ListQuery {
     status: Option<ActionStatus>,
 }
 
-fn bad_query(e: QueryRejection) -> ApiError {
-    ApiError(Error::Validation(vec![FieldError::new(
-        "_query",
-        e.body_text(),
-    )]))
-}
-
+/// Actions, newest effective date first. `limit` (1..=1000, default 1000) and `offset` page the
+/// list; `X-Total-Count` carries the total before paging.
 async fn list_actions(
     State(s): State<AppState>,
     Auth(a): Auth,
-    q: Result<Query<ListQuery>, QueryRejection>,
-) -> Out<Vec<PersonnelAction>> {
-    let Query(f) = q.map_err(bad_query)?;
-    Ok(axum::Json(
-        store::list_actions(&s.store, &a, f.worker_id, f.status).await?,
-    ))
+    Query(f): Query<ListQuery>,
+    Query(p): Query<PageQuery>,
+) -> ApiResult<Response> {
+    let (rows, total) =
+        store::list_actions(&s.store, &a, f.worker_id, f.status, p.page(1000)?).await?;
+    Ok(paged_json(rows, total))
 }
 
 async fn request_action(
@@ -140,7 +135,8 @@ mod tests {
             .post(
                 "/api/v1/legal-employers",
                 json!({
-                    "name": "Studio LLC",
+                    // Employer names are unique, so each candidate gets its own employer.
+                    "name": format!("Studio {}", hrms_core::ids::new_id()),
                     "address": { "line1": "1 Main St", "city": "Orlando", "state": "FL", "postal_code": "32801" }
                 }),
             )

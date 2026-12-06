@@ -164,4 +164,26 @@ mod tests {
         let (s, body) = app.get_as(&path, &agent).await;
         assert_eq!(s, 403, "{body}");
     }
+
+    #[tokio::test]
+    async fn token_name_must_be_1_to_100_characters() {
+        let app = TestApp::new().await;
+        let (s, body) = app
+            .post(
+                "/api/v1/tokens",
+                json!({ "name": "", "actor_type": "agent" }),
+            )
+            .await;
+        assert_eq!(s, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "name");
+        let long = "x".repeat(101);
+        let (s, body) = app
+            .post(
+                "/api/v1/tokens",
+                json!({ "name": long, "actor_type": "agent" }),
+            )
+            .await;
+        assert_eq!(s, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "name");
+    }
 }

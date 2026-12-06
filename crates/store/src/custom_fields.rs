@@ -78,6 +78,19 @@ pub async fn create_custom_field(
         .collect();
     let options_json = serde_json::to_string(&options).map_err(Error::internal)?;
     let mut tx = store.begin().await?;
+    // Keys are unique per entity, ignoring case (Rust `to_lowercase`, Unicode-aware).
+    let keys = sqlx::query_scalar::<_, String>(
+        "SELECT field_key FROM custom_field_defs WHERE organization_id = ? AND entity = ?",
+    )
+    .bind(actor.organization_id)
+    .bind(input.entity.as_str())
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db_err)?;
+    let wanted = input.key.to_lowercase();
+    if keys.iter().any(|k| k.to_lowercase() == wanted) {
+        return Err(Error::Conflict("key already in use".into()));
+    }
     let position = match input.position {
         Some(p) => p,
         None => {
@@ -126,14 +139,7 @@ pub async fn create_custom_field(
     .bind(d.updated_at)
     .execute(&mut *tx)
     .await
-    .map_err(|e| match db_err(e) {
-        Error::Conflict(_) => Error::Conflict(format!(
-            "custom field key '{}' already exists for {}",
-            d.key,
-            d.entity.as_str()
-        )),
-        other => other,
-    })?;
+    .map_err(db_err)?;
     audit::record(&mut tx, actor, "create", DEF, d.id, None::<&()>, Some(&d)).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(d)
@@ -269,7 +275,8 @@ pub async fn update_custom_field(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audit::{AuditQuery, list as audit_list};
+    use crate::audit::{AuditQuery, list_page as audit_list};
+    use crate::db::Page;
     use crate::testing::{actor_with, setup};
     use hrms_core::auth::AccessRole;
 
@@ -339,9 +346,14 @@ mod tests {
                 entity_id: Some(f.id),
                 ..Default::default()
             },
+            Page {
+                limit: 1000,
+                offset: 0,
+            },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(
             log.iter().map(|l| l.action.as_str()).collect::<Vec<_>>(),
             ["update", "create"]

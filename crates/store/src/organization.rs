@@ -17,6 +17,74 @@ const LOCATION: &str = "work_location";
 
 // ---------- legal employers ----------
 
+/// True when another legal employer in the organization already has this name (case-insensitive,
+/// Unicode-aware). `except` is the employer being changed. Inactive employers count.
+async fn employer_name_taken(
+    conn: &mut sqlx::sqlite::SqliteConnection,
+    org: Uuid,
+    name: &str,
+    except: Option<Uuid>,
+) -> Result<bool> {
+    let rows = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT id, name FROM legal_employers WHERE organization_id = ?",
+    )
+    .bind(org)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    let wanted = name.to_lowercase();
+    Ok(rows
+        .iter()
+        .any(|(id, n)| Some(*id) != except && n.to_lowercase() == wanted))
+}
+
+/// True when another active legal employer already has this EIN.
+async fn active_ein_taken(
+    conn: &mut sqlx::sqlite::SqliteConnection,
+    org: Uuid,
+    ein: &str,
+    except: Option<Uuid>,
+) -> Result<bool> {
+    let (count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM legal_employers
+         WHERE organization_id = ? AND active = 1 AND ein = ? AND id IS NOT ?",
+    )
+    .bind(org)
+    .bind(ein)
+    .bind(except)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    Ok(count > 0)
+}
+
+/// True when another work location under the same employer already has this name
+/// (case-insensitive, Unicode-aware). Inactive locations count.
+async fn location_name_taken(
+    conn: &mut sqlx::sqlite::SqliteConnection,
+    org: Uuid,
+    employer_id: Uuid,
+    name: &str,
+    except: Option<Uuid>,
+) -> Result<bool> {
+    let rows = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT id, name FROM work_locations WHERE organization_id = ? AND legal_employer_id = ?",
+    )
+    .bind(org)
+    .bind(employer_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    let wanted = name.to_lowercase();
+    Ok(rows
+        .iter()
+        .any(|(id, n)| Some(*id) != except && n.to_lowercase() == wanted))
+}
+
+fn name_in_use(field: &str) -> Error {
+    Error::Conflict(format!("{field} already in use"))
+}
+
 #[derive(sqlx::FromRow)]
 struct EmployerRow {
     id: Uuid,
@@ -75,6 +143,14 @@ pub async fn create_legal_employer(
         updated_at: t,
     };
     let mut tx = store.begin().await?;
+    if employer_name_taken(&mut tx, actor.organization_id, &e.name, None).await? {
+        return Err(name_in_use("name"));
+    }
+    if let Some(ein) = &e.ein
+        && active_ein_taken(&mut tx, actor.organization_id, ein, None).await?
+    {
+        return Err(name_in_use("ein"));
+    }
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO legal_employers ({EMPLOYER_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )))
@@ -157,6 +233,18 @@ pub async fn update_legal_employer(
     }
     after.updated_at = now();
     let mut tx = store.begin().await?;
+    if after.name != before.name
+        && employer_name_taken(&mut tx, actor.organization_id, &after.name, Some(id)).await?
+    {
+        return Err(name_in_use("name"));
+    }
+    if let Some(ein) = &after.ein
+        && after.active
+        && (after.ein != before.ein || after.active != before.active)
+        && active_ein_taken(&mut tx, actor.organization_id, ein, Some(id)).await?
+    {
+        return Err(name_in_use("ein"));
+    }
     sqlx::query(
         "UPDATE legal_employers SET name = ?, ein = ?, address_line1 = ?, address_line2 = ?, address_city = ?, address_state = ?,
          address_postal_code = ?, active = ?, updated_at = ? WHERE organization_id = ? AND id = ?",
@@ -274,6 +362,17 @@ pub async fn create_work_location(
         updated_at: t,
     };
     let mut tx = store.begin().await?;
+    if location_name_taken(
+        &mut tx,
+        actor.organization_id,
+        l.legal_employer_id,
+        &l.name,
+        None,
+    )
+    .await?
+    {
+        return Err(name_in_use("name"));
+    }
     sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO work_locations ({LOCATION_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")))
         .bind(l.id)
         .bind(l.organization_id)
@@ -357,6 +456,18 @@ pub async fn update_work_location(
     }
     after.updated_at = now();
     let mut tx = store.begin().await?;
+    if after.name != before.name
+        && location_name_taken(
+            &mut tx,
+            actor.organization_id,
+            before.legal_employer_id,
+            &after.name,
+            Some(id),
+        )
+        .await?
+    {
+        return Err(name_in_use("name"));
+    }
     sqlx::query(
         "UPDATE work_locations SET name = ?, address_line1 = ?, address_line2 = ?, address_city = ?, address_state = ?,
          address_postal_code = ?, time_zone = ?, active = ?, updated_at = ? WHERE organization_id = ? AND id = ?",
@@ -392,7 +503,8 @@ pub async fn update_work_location(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audit::{AuditQuery, list as audit_list};
+    use crate::audit::{AuditQuery, list_page as audit_list};
+    use crate::db::Page;
     use crate::testing::{actor_with, setup};
     use hrms_core::auth::AccessRole;
 
@@ -439,9 +551,14 @@ mod tests {
                 entity_id: Some(e.id),
                 ..Default::default()
             },
+            Page {
+                limit: 1000,
+                offset: 0,
+            },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(
             log.iter().map(|l| l.action.as_str()).collect::<Vec<_>>(),
             ["update", "create"]

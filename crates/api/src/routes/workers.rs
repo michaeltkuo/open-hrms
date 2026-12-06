@@ -1,20 +1,20 @@
 //! Worker routes (WP-103). Thin handlers over `hrms_store::workers`.
 //! Bad query strings use the standard error shape, like request bodies do.
 use axum::Router;
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::get;
+use hrms_core::Error;
 use hrms_core::workers::{
     NewWorker, SensitiveData, SensitivePatch, UpdateWorkerProfile, Worker, WorkerFilter,
 };
-use hrms_core::{Error, FieldError};
 use hrms_store::workers as store;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::error::{ApiError, ApiResult};
-use crate::extract::{Auth, Json};
+use crate::error::ApiResult;
+use crate::extract::{Auth, Json, PageQuery, Path, Query, paged_json};
 
 type Out<T> = ApiResult<axum::Json<T>>;
 type Created<T> = ApiResult<(StatusCode, axum::Json<T>)>;
@@ -30,18 +30,16 @@ pub fn routes() -> Router<AppState> {
         .route("/me/worker", get(my_worker))
 }
 
+/// Workers, sorted by last name. `limit` (1..=1000, default 1000) and `offset` page the list; the
+/// `X-Total-Count` header carries the total before paging.
 async fn list_workers(
     State(s): State<AppState>,
     Auth(a): Auth,
-    q: Result<Query<WorkerFilter>, QueryRejection>,
-) -> Out<Vec<Worker>> {
-    let Query(f) = q.map_err(|e| {
-        ApiError(Error::Validation(vec![FieldError::new(
-            "_query",
-            e.body_text(),
-        )]))
-    })?;
-    Ok(axum::Json(store::list_workers(&s.store, &a, &f).await?))
+    Query(f): Query<WorkerFilter>,
+    Query(p): Query<PageQuery>,
+) -> ApiResult<Response> {
+    let (rows, total) = store::list_workers(&s.store, &a, &f, p.page(1000)?).await?;
+    Ok(paged_json(rows, total))
 }
 
 async fn create_worker(
@@ -456,5 +454,58 @@ mod tests {
             .await;
         assert_eq!(s, 404, "{body}");
         assert_eq!(body["error"]["code"], "not_found");
+    }
+
+    /// GET with the response headers, through the router (TestApp only returns the body).
+    async fn get_with_headers(app: &TestApp, path: &str) -> (u16, axum::http::HeaderMap, Value) {
+        use axum::body::Body;
+        use axum::http::Request;
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(path)
+            .header("authorization", format!("Bearer {}", app.token))
+            .body(Body::empty())
+            .unwrap();
+        let resp = crate::router(app.state.clone()).oneshot(req).await.unwrap();
+        let status = resp.status().as_u16();
+        let headers = resp.headers().clone();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            headers,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    #[tokio::test]
+    async fn bad_path_and_paging_values_are_422_and_limit_pages() {
+        let app = TestApp::new().await;
+        let (s, body) = app.get("/api/v1/workers/not-a-uuid").await;
+        assert_eq!(s, 422, "{body}");
+        assert_eq!(body["error"]["code"], "validation");
+        assert_eq!(body["error"]["fields"][0]["field"], "_path");
+
+        let (s, body) = app.get("/api/v1/workers?limit=-5").await;
+        assert_eq!(s, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "limit");
+        let (s, body) = app.get("/api/v1/workers?limit=1001").await;
+        assert_eq!(s, 422, "{body}");
+        let (s, body) = app.get("/api/v1/workers?offset=-1").await;
+        assert_eq!(s, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "offset");
+
+        let e = employer(&app).await;
+        worker(&app, &e, "ada@example.com").await;
+        worker(&app, &e, "grace@example.com").await;
+        let (s, headers, body) = get_with_headers(&app, "/api/v1/workers?limit=2").await;
+        assert_eq!(s, 200, "{body}");
+        assert_eq!(body.as_array().unwrap().len(), 2);
+        assert_eq!(headers["x-total-count"], "2");
+        let (s, headers, body) = get_with_headers(&app, "/api/v1/workers?limit=1&offset=1").await;
+        assert_eq!(s, 200, "{body}");
+        assert_eq!(body.as_array().unwrap().len(), 1);
+        assert_eq!(headers["x-total-count"], "2");
     }
 }

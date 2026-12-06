@@ -1,7 +1,7 @@
 //! REFERENCE SLICE (WP-000). Copy this shape for new route modules:
 //! list = GET /things, create = POST /things (201), get = GET /things/{id}, update = PATCH /things/{id}.
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use hrms_core::organization::*;
@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::ApiResult;
-use crate::extract::{Auth, Json};
+use crate::extract::{Auth, Json, Path};
 
 type Out<T> = ApiResult<axum::Json<T>>;
 type Created<T> = ApiResult<(StatusCode, axum::Json<T>)>;
@@ -139,5 +139,26 @@ mod tests {
 
         let (status, _) = app.get_as("/api/v1/legal-employers", "hrms_bad").await;
         assert_eq!(status, 401);
+    }
+
+    #[tokio::test]
+    async fn two_active_employers_with_the_same_ein_are_409() {
+        let app = TestApp::new().await;
+        let address = json!({ "line1": "1 Main St", "city": "Orlando", "state": "FL", "postal_code": "32801" });
+        let (status, body) = app
+            .post(
+                "/api/v1/legal-employers",
+                json!({ "name": "Studio LLC", "ein": "12-3456789", "address": address }),
+            )
+            .await;
+        assert_eq!(status, 201, "{body}");
+        let (status, body) = app
+            .post(
+                "/api/v1/legal-employers",
+                json!({ "name": "Other LLC", "ein": "12-3456789", "address": address }),
+            )
+            .await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["error"]["message"], "ein already in use");
     }
 }
