@@ -602,6 +602,12 @@ export type BoardAction = "claim" | "request" | "take";
 
 /** One entry on GET /me/board: a shift plus what this worker can do with it. */
 export interface BoardItem extends Shift {
+  role_name: string;
+  location_name: string;
+  /** IANA time zone of the shift's location. */
+  location_time_zone: string;
+  /** Null when the shift has no event. */
+  event_name: string | null;
   action: BoardAction;
   /** Slots open for this worker to take. For a dropped shift, the dropper's slot counts as open. */
   open_slots: number;
@@ -2240,4 +2246,31 @@ export interface NewOffboarding {
   last_day: string;
   rehire_eligible?: boolean | null;
   personnel_action_id?: Uuid | null;
+}
+
+/** A shift as a worker sees it (GET /me/shifts): every Shift field at the top level, plus the names
+ * a worker cannot look up elsewhere. `event_name` is null when the shift has no event. */
+export interface MyShift extends Shift {
+  role_name: string;
+  location_name: string;
+  /** IANA time zone of the shift's location. */
+  location_time_zone: string;
+  event_name: string | null;
+}
+
+/** One entry on GET /me/offers: a shift offered to this worker, plus the assignment to accept or decline. */
+export type MyOffer = MyShift & { assignment_id: Uuid };
+
+/** One entry on GET /me/swap-candidates: a shift another worker holds that this worker could swap with. */
+export type SwapCandidate = MyShift & {
+  /** The worker holding the shift. */
+  worker_id: Uuid;
+  /** Preferred name if set, otherwise the legal first name. */
+  worker_first_name: string;
+};
+
+/** A job role as listed by GET /me/roles (workers cannot read GET /job-roles). */
+export interface JobRoleRef {
+  id: Uuid;
+  name: string;
 }
