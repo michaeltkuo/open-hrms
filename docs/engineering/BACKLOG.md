@@ -133,7 +133,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-507](work-packages/WP-507-compliance.md) | Compliance dashboard | 211, 504 | ✅ |
 | [WP-508](work-packages/WP-508-terminology.md) | Terminology + starter kits | — | ✅ |
 | [WP-509](work-packages/WP-509-scopes.md) | Scoped permissions (PLT-2) | last | ⬜ |
-| [WP-510](work-packages/WP-510-mcp-v05.md) | MCP tools v0.5 | 501–508 | ⬜ |
+| [WP-510](work-packages/WP-510-mcp-v05.md) | MCP tools v0.5 | 501–508 | ✅ |
 | [WP-511](work-packages/WP-511-people.md) | Web: people management | 501–505 | ✅ |
 | [WP-512](work-packages/WP-512-reports.md) | Web: reports, compliance, terminology | 506–508 | ✅ |
 | [WP-513](work-packages/WP-513-portal-v05.md) | Portal: feedback, goals, training, cases, offboarding | 501–505 | ✅ |
