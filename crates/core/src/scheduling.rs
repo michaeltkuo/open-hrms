@@ -296,6 +296,27 @@ pub struct ShiftFilter {
     pub status: Option<ShiftStatus>,
 }
 
+/// A shift as a worker sees it: the shift plus the names a worker cannot look up (`/job-roles`,
+/// `/work-locations` and `/events` are manager-only). Returned by `GET /me/shifts`, and embedded in board
+/// and offer items. `event_name` is null when the shift has no event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MyShift {
+    #[serde(flatten)]
+    pub shift: Shift,
+    pub role_name: String,
+    pub location_name: String,
+    /// IANA time zone of the shift's location.
+    pub location_time_zone: String,
+    pub event_name: Option<String>,
+}
+
+/// A job role, as listed by `GET /me/roles`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobRoleRef {
+    pub id: Uuid,
+    pub name: String,
+}
+
 /// Validates an event's name, notes and date range (`ends_on` on or after `starts_on`, at most
 /// `MAX_EVENT_SPAN_DAYS` apart). Used for creates and for updates after merging the patch.
 pub fn validate_event_fields(

@@ -19,6 +19,7 @@ use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::agreements::current_agreement;
 use crate::audit;
 use crate::conflicts;
 use crate::crypto::Crypto;
@@ -1285,14 +1286,71 @@ pub async fn unassign(
     Ok(a)
 }
 
+/// Display names for shifts shown to workers, loaded once per request: job role names, location names with
+/// time zones, and event names. Workers cannot read those tables through the API, so the names travel with
+/// the shift.
+pub(crate) struct ShiftNames {
+    roles: HashMap<Uuid, String>,
+    locations: HashMap<Uuid, (String, String)>,
+    events: HashMap<Uuid, String>,
+}
+
+/// Loads the name lookups for one organization.
+pub(crate) async fn shift_names(conn: &mut SqliteConnection, org: Uuid) -> Result<ShiftNames> {
+    let roles: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM job_roles WHERE organization_id = ?")
+            .bind(org)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(db_err)?;
+    let locations: Vec<(Uuid, String, String)> =
+        sqlx::query_as("SELECT id, name, time_zone FROM work_locations WHERE organization_id = ?")
+            .bind(org)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(db_err)?;
+    let events: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM events WHERE organization_id = ?")
+            .bind(org)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(db_err)?;
+    Ok(ShiftNames {
+        roles: roles.into_iter().collect(),
+        locations: locations
+            .into_iter()
+            .map(|(id, name, tz)| (id, (name, tz)))
+            .collect(),
+        events: events.into_iter().collect(),
+    })
+}
+
+impl ShiftNames {
+    /// Adds the names to a shift. Unknown references get empty names (or UTC), never an error.
+    pub(crate) fn decorate(&self, shift: Shift) -> MyShift {
+        let (location_name, location_time_zone) = self
+            .locations
+            .get(&shift.location_id)
+            .cloned()
+            .unwrap_or_else(|| (String::new(), "UTC".to_string()));
+        MyShift {
+            role_name: self.roles.get(&shift.role_id).cloned().unwrap_or_default(),
+            location_name,
+            location_time_zone,
+            event_name: shift.event_id.and_then(|e| self.events.get(&e).cloned()),
+            shift,
+        }
+    }
+}
+
 /// The signed-in worker's published shifts where they are assigned. A user with no linked worker sees none.
-/// No permission is needed: this is self-service.
+/// No permission is needed: this is self-service. Each shift carries its role, location and event names.
 pub async fn my_shifts(
     store: &Store,
     actor: &Actor,
     from: Option<NaiveDate>,
     to: Option<NaiveDate>,
-) -> Result<Vec<Shift>> {
+) -> Result<Vec<MyShift>> {
     let Some(worker_id) = actor.worker_id else {
         return Ok(Vec::new());
     };
@@ -1323,7 +1381,46 @@ pub async fn my_shifts(
         .collect::<Result<Vec<_>>>()?;
     let zones = zones(&mut conn, org).await?;
     keep_work_dates(&mut shifts, &zones, from, to);
-    Ok(shifts)
+    let names = shift_names(&mut conn, org).await?;
+    Ok(shifts.into_iter().map(|s| names.decorate(s)).collect())
+}
+
+/// The job roles the signed-in worker may clock in under: the roles on their current compensation agreement's
+/// lines. A line with no role covers every role, in which case every active job role is returned. A worker
+/// with no agreement in force gets none. Self-service; a user with no linked worker is refused.
+pub async fn my_roles(store: &Store, actor: &Actor) -> Result<Vec<JobRoleRef>> {
+    let Some(worker_id) = actor.worker_id else {
+        return Err(Error::Forbidden(
+            "no worker record is linked to this account".into(),
+        ));
+    };
+    let org = actor.organization_id;
+    let on = now().date_naive();
+    // Runs on the pool, so it is called before this function takes its own connection.
+    let lines = current_agreement(store, actor, worker_id, on)
+        .await?
+        .map(|a| a.lines)
+        .unwrap_or_default();
+    let all_roles = lines.iter().any(|l| l.role_id.is_none());
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    let roles: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT id, name, active FROM job_roles WHERE organization_id = ? ORDER BY name, id",
+    )
+    .bind(org)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    Ok(roles
+        .into_iter()
+        .filter(|(id, _, active)| {
+            if all_roles {
+                *active
+            } else {
+                lines.iter().any(|l| l.role_id == Some(*id))
+            }
+        })
+        .map(|(id, name, _)| JobRoleRef { id, name })
+        .collect())
 }
 
 #[cfg(test)]
@@ -1809,7 +1906,7 @@ mod tests {
             .unwrap();
         let mine = my_shifts(&f.store, &w_actor, None, None).await.unwrap();
         assert_eq!(mine.len(), 1);
-        assert_eq!(mine[0].id, shift.id);
+        assert_eq!(mine[0].shift.id, shift.id);
         // Another worker sees nothing; an account with no worker link sees nothing.
         assert!(
             my_shifts(&f.store, &other_actor, None, None)
@@ -1823,6 +1920,113 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn my_shifts_carry_names_and_my_roles_follow_the_agreement() {
+        use crate::agreements::create_agreement;
+        use hrms_core::agreements::{NewAgreement, PayBasis, PayLineInput};
+
+        let f = fixture().await;
+        let (w, w_actor) = f.worker("Ana", "active").await;
+        let event = f.event(&f.owner).await;
+        let shift = create_shift(&f.store, &f.owner, f.shift_input(Some(event.id), 9, 2))
+            .await
+            .unwrap();
+        assign(&f.store, &f.owner, shift.id, w).await.unwrap();
+        publish_shifts(&f.store, &f.owner, &[shift.id])
+            .await
+            .unwrap();
+
+        // Names: role, location with its time zone, and the event name.
+        let mine = my_shifts(&f.store, &w_actor, None, None).await.unwrap();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0].shift.id, shift.id);
+        assert_eq!(mine[0].role_name, "Server");
+        assert_eq!(mine[0].location_name, "HQ");
+        assert_eq!(mine[0].location_time_zone, "America/New_York");
+        assert_eq!(mine[0].event_name.as_deref(), Some("Wedding weekend"));
+
+        // A shift without an event has no event name.
+        let bare = create_shift(&f.store, &f.owner, f.shift_input(None, 16, 1))
+            .await
+            .unwrap();
+        assign(&f.store, &f.owner, bare.id, w).await.unwrap();
+        publish_shifts(&f.store, &f.owner, &[bare.id])
+            .await
+            .unwrap();
+        let mine = my_shifts(&f.store, &w_actor, None, None).await.unwrap();
+        let bare_row = mine.iter().find(|s| s.shift.id == bare.id).unwrap();
+        assert_eq!(bare_row.event_name, None);
+
+        // Roles: no agreement means none; a worker without a linked worker is refused.
+        assert!(my_roles(&f.store, &w_actor).await.unwrap().is_empty());
+        assert!(matches!(
+            my_roles(&f.store, &f.owner).await,
+            Err(Error::Forbidden(_))
+        ));
+
+        let bartender = roles::create_job_role(
+            &f.store,
+            &f.owner,
+            NewJobRole {
+                name: "Bartender".into(),
+                description: None,
+                default_pay_basis: RolePayBasis::PerShift,
+                default_rate: Some(Cents(10000)),
+                eligibility: WorkerEligibility::Both,
+                workers_comp_code: None,
+                eeo1_category: Some(Eeo1Category::ServiceWorkers),
+                flsa_exempt_eligible: None,
+            },
+        )
+        .await
+        .unwrap();
+        let line = |role: Option<Uuid>| PayLineInput {
+            role_id: role,
+            basis: PayBasis::Hourly,
+            amount: Cents(2000),
+            unit_label: None,
+            commission_bps: None,
+            commission_base: None,
+            draw: None,
+            overtime_eligible: false,
+            description: None,
+        };
+        create_agreement(
+            &f.store,
+            &f.owner,
+            w,
+            NewAgreement {
+                effective_date: NaiveDate::from_ymd_opt(2025, 1, 1).unwrap(),
+                lines: vec![line(Some(f.role))],
+                notes: None,
+            },
+        )
+        .await
+        .unwrap();
+        let names = my_roles(&f.store, &w_actor).await.unwrap();
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].id, f.role);
+        assert_eq!(names[0].name, "Server");
+
+        // A line with no role covers every active role.
+        create_agreement(
+            &f.store,
+            &f.owner,
+            w,
+            NewAgreement {
+                effective_date: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+                lines: vec![line(None)],
+                notes: None,
+            },
+        )
+        .await
+        .unwrap();
+        let all = my_roles(&f.store, &w_actor).await.unwrap();
+        let ids: Vec<Uuid> = all.iter().map(|r| r.id).collect();
+        assert_eq!(all.len(), 2);
+        assert!(ids.contains(&f.role) && ids.contains(&bartender.id));
     }
 
     #[tokio::test]

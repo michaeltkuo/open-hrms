@@ -6,6 +6,7 @@ use axum::routing::{get, post};
 use hrms_core::scheduling::Assignment;
 use hrms_core::shift_board::*;
 use hrms_store::shift_board as store;
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -18,6 +19,10 @@ type Created<T> = ApiResult<(StatusCode, axum::Json<T>)>;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/me/board", get(board))
+        .route("/me/offers", get(my_offers))
+        .route("/me/drops", get(my_drops))
+        .route("/me/swap-candidates", get(swap_candidates))
+        .route("/shift-drops", get(list_drops))
         .route("/shifts/{id}/claim", post(claim))
         .route("/shifts/{id}/request", post(request_shift))
         .route("/shift-requests", get(list_requests))
@@ -38,6 +43,38 @@ pub fn routes() -> Router<AppState> {
 
 async fn board(State(s): State<AppState>, Auth(a): Auth) -> Out<Vec<BoardItem>> {
     Ok(axum::Json(store::my_board(&s.store, &a).await?))
+}
+
+async fn my_offers(State(s): State<AppState>, Auth(a): Auth) -> Out<Vec<MyOffer>> {
+    Ok(axum::Json(store::my_offers(&s.store, &a).await?))
+}
+
+async fn my_drops(State(s): State<AppState>, Auth(a): Auth) -> Out<Vec<ShiftDrop>> {
+    Ok(axum::Json(store::my_drops(&s.store, &a).await?))
+}
+
+async fn list_drops(
+    State(s): State<AppState>,
+    Auth(a): Auth,
+    Query(f): Query<ShiftDropFilter>,
+) -> Out<Vec<ShiftDrop>> {
+    Ok(axum::Json(store::list_drops(&s.store, &a, &f).await?))
+}
+
+/// Query string for `GET /me/swap-candidates`.
+#[derive(Deserialize)]
+struct SwapCandidatesQuery {
+    my_shift_id: Uuid,
+}
+
+async fn swap_candidates(
+    State(s): State<AppState>,
+    Auth(a): Auth,
+    Query(q): Query<SwapCandidatesQuery>,
+) -> Out<Vec<SwapCandidate>> {
+    Ok(axum::Json(
+        store::swap_candidates(&s.store, &a, q.my_shift_id).await?,
+    ))
 }
 
 async fn claim(State(s): State<AppState>, Auth(a): Auth, Path(id): Path<Uuid>) -> Out<Assignment> {
@@ -407,6 +444,146 @@ mod tests {
             .await;
         assert_eq!(status, 200, "{a}");
         assert_eq!(a["status"], "assigned");
+    }
+
+    /// A published claim shift two days from now: inside the swap window and past the drop cutoff.
+    async fn near_shift(app: &TestApp, loc: &str, role: &str, fill: &str) -> String {
+        let start = chrono::Utc::now() + chrono::Duration::days(2);
+        let (s, shift) = app
+            .post(
+                "/api/v1/shifts",
+                json!({
+                    "location_id": loc,
+                    "role_id": role,
+                    "starts_at": start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                    "ends_at": (start + chrono::Duration::hours(6))
+                        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                    "headcount": 1,
+                    "fill_method": fill
+                }),
+            )
+            .await;
+        assert_eq!(s, 201, "{shift}");
+        let id = shift["id"].as_str().unwrap().to_string();
+        let (s, body) = app
+            .post("/api/v1/shifts/publish", json!({ "ids": [id] }))
+            .await;
+        assert_eq!(s, 200, "{body}");
+        id
+    }
+
+    #[tokio::test]
+    async fn worker_portal_names_roles_offers_drops_and_swaps_over_http() {
+        let app = TestApp::new().await;
+        let (loc, role) = setup(&app).await;
+        let manager = app.token_for(&["manager"]).await;
+        let (_, ana) = worker_with_line(&app, "employee", "active").await;
+        let (bo_id, bo) = worker_with_line(&app, "employee", "active").await;
+        let (contractor_id, contractor) = worker_with_line(&app, "contractor", "active").await;
+
+        // `mine` is held by Ana, `theirs` by Bo, `open` is still free.
+        let mine = near_shift(&app, &loc, &role, "claim").await;
+        let theirs = near_shift(&app, &loc, &role, "claim").await;
+        let open = near_shift(&app, &loc, &role, "claim").await;
+        for (shift, token) in [(&mine, &ana), (&theirs, &bo)] {
+            let (s, body) = app
+                .post_as(&format!("/api/v1/shifts/{shift}/claim"), token, json!({}))
+                .await;
+            assert_eq!(s, 200, "{body}");
+        }
+
+        // 1. Names come with board items and with the worker's shift list.
+        let (s, board) = app.get_as("/api/v1/me/board", &ana).await;
+        assert_eq!(s, 200, "{board}");
+        let item = board
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"].as_str() == Some(open.as_str()))
+            .expect("open shift on board");
+        assert_eq!(item["role_name"], "Server");
+        assert_eq!(item["location_name"], "HQ");
+        assert_eq!(item["location_time_zone"], "America/New_York");
+        assert!(item["event_name"].is_null());
+        let (s, shifts) = app.get_as("/api/v1/me/shifts", &ana).await;
+        assert_eq!(s, 200, "{shifts}");
+        let row = shifts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"].as_str() == Some(mine.as_str()))
+            .expect("Ana's shift");
+        assert_eq!(row["role_name"], "Server");
+        assert_eq!(row["location_name"], "HQ");
+
+        // 2. Roles: the default line covers every role, so the one active role is listed.
+        // A user with no linked worker is refused.
+        let (s, roles) = app.get_as("/api/v1/me/roles", &ana).await;
+        assert_eq!(s, 200, "{roles}");
+        assert_eq!(roles, json!([{ "id": role, "name": "Server" }]));
+        let (s, _) = app.get("/api/v1/me/roles").await;
+        assert_eq!(s, 403);
+
+        // 3. Offers: the contractor sees the offered shift with its assignment id.
+        let offered = published_shift(&app, &loc, &role, "assign", 1).await;
+        let (s, assigned) = app
+            .post_as(
+                &format!("/api/v1/shifts/{offered}/offer"),
+                &manager,
+                json!({ "worker_ids": [contractor_id] }),
+            )
+            .await;
+        assert_eq!(s, 200, "{assigned}");
+        let (s, offers) = app.get_as("/api/v1/me/offers", &contractor).await;
+        assert_eq!(s, 200, "{offers}");
+        assert_eq!(offers.as_array().unwrap().len(), 1);
+        assert_eq!(offers[0]["id"].as_str(), Some(offered.as_str()));
+        assert_eq!(offers[0]["role_name"], "Server");
+        assert_eq!(offers[0]["assignment_id"], assigned[0]["id"]);
+
+        // 6. Swap candidates: Bo's shift with the same role, nothing about Bo beyond id and first name.
+        let (s, cands) = app
+            .get_as(
+                &format!("/api/v1/me/swap-candidates?my_shift_id={mine}"),
+                &ana,
+            )
+            .await;
+        assert_eq!(s, 200, "{cands}");
+        let list = cands.as_array().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["id"].as_str(), Some(theirs.as_str()));
+        assert_eq!(list[0]["worker_id"].as_str(), Some(bo_id.as_str()));
+        assert!(list[0]["worker_first_name"].is_string());
+        assert!(list[0].get("legal_last_name").is_none());
+        // Ana does not hold `theirs`, so it is not hers to swap from.
+        let (s, _) = app
+            .get_as(
+                &format!("/api/v1/me/swap-candidates?my_shift_id={theirs}"),
+                &ana,
+            )
+            .await;
+        assert_eq!(s, 404);
+
+        // 4. Drops: Ana's open drop shows in her list and to managers, but not to workers.
+        let (s, d) = app
+            .post_as(&format!("/api/v1/shifts/{mine}/drop"), &ana, json!({}))
+            .await;
+        assert_eq!(s, 201, "{d}");
+        let drop_id = d["id"].as_str().unwrap().to_string();
+        let (s, drops) = app.get_as("/api/v1/me/drops", &ana).await;
+        assert_eq!(s, 200, "{drops}");
+        assert_eq!(drops.as_array().unwrap().len(), 1);
+        assert_eq!(drops[0]["id"].as_str(), Some(drop_id.as_str()));
+
+        // 5. Open drops for managers, newest first; workers are refused.
+        let (s, open_drops) = app
+            .get_as("/api/v1/shift-drops?status=open", &manager)
+            .await;
+        assert_eq!(s, 200, "{open_drops}");
+        assert_eq!(open_drops.as_array().unwrap().len(), 1);
+        assert_eq!(open_drops[0]["id"].as_str(), Some(drop_id.as_str()));
+        let (s, _) = app.get_as("/api/v1/shift-drops?status=open", &ana).await;
+        assert_eq!(s, 403);
     }
 
     #[tokio::test]

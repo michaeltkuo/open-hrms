@@ -3,7 +3,7 @@
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch};
 use hrms_core::feedback::*;
 use hrms_store::feedback as store;
 use uuid::Uuid;
@@ -26,7 +26,10 @@ pub fn routes() -> Router<AppState> {
         .route("/one-on-ones/{id}", patch(update_one_on_one))
         .route("/workers/{id}/goals", get(list_goals).post(create_goal))
         .route("/goals/{id}", patch(update_goal))
-        .route("/goals/{id}/check-ins", post(add_check_in))
+        .route(
+            "/goals/{id}/check-ins",
+            get(list_check_ins).post(add_check_in),
+        )
         .route("/me/feedback", get(my_feedback))
 }
 
@@ -115,6 +118,15 @@ async fn update_goal(
     Json(i): Json<UpdateGoal>,
 ) -> Out<Goal> {
     Ok(axum::Json(store::update_goal(&s.store, &a, id, i).await?))
+}
+async fn list_check_ins(
+    State(s): State<AppState>,
+    Auth(a): Auth,
+    Path(id): Path<Uuid>,
+) -> Out<Vec<GoalCheckIn>> {
+    Ok(axum::Json(
+        store::list_goal_check_ins(&s.store, &a, id).await?,
+    ))
 }
 async fn add_check_in(
     State(s): State<AppState>,

@@ -876,6 +876,54 @@ pub async fn add_goal_check_in(
     Ok(check_in)
 }
 
+#[derive(sqlx::FromRow)]
+struct CheckInRow {
+    id: Uuid,
+    goal_id: Uuid,
+    author_user_id: Uuid,
+    note: String,
+    progress_percent: i32,
+    at: DateTime<Utc>,
+}
+
+/// The check-ins on a goal, oldest first. Same visibility as reading the goal (`list_goals`): the worker,
+/// HR, and managers above the worker. Others get an empty list; a non-self caller needs `FeedbackRead`.
+pub async fn list_goal_check_ins(
+    store: &Store,
+    actor: &Actor,
+    goal_id: Uuid,
+) -> Result<Vec<GoalCheckIn>> {
+    let org = actor.organization_id;
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    let goal = load_goal(&mut conn, org, goal_id).await?;
+    if !actor.is_self(goal.worker_id) {
+        actor.require(Permission::FeedbackRead)?;
+    }
+    if !may_see_goals(&mut conn, actor, goal.worker_id).await? {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as::<_, CheckInRow>(
+        "SELECT id, goal_id, author_user_id, note, progress_percent, at FROM goal_check_ins
+         WHERE organization_id = ? AND goal_id = ? ORDER BY at, id",
+    )
+    .bind(org)
+    .bind(goal_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| GoalCheckIn {
+            id: r.id,
+            goal_id: r.goal_id,
+            author_user_id: r.author_user_id,
+            note: r.note,
+            progress_percent: r.progress_percent,
+            at: r.at,
+        })
+        .collect())
+}
+
 // ---------- self-service ----------
 
 /// What the signed-in worker can see of their own feedback: shared notes, shared one-on-ones and
@@ -1612,6 +1660,80 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(done.status, GoalStatus::Achieved);
+    }
+
+    #[tokio::test]
+    async fn goal_check_ins_list_oldest_first_and_follow_goal_visibility() {
+        let w = world().await;
+        let goal = create_goal(
+            &w.store,
+            &w.report_actor,
+            w.report,
+            NewGoal {
+                title: "Ship the report".into(),
+                description: None,
+                due: None,
+            },
+        )
+        .await
+        .unwrap();
+        for (note, progress_percent) in [("first", 20), ("second", 60)] {
+            add_goal_check_in(
+                &w.store,
+                &w.report_actor,
+                goal.id,
+                NewGoalCheckIn {
+                    note: note.into(),
+                    progress_percent,
+                },
+            )
+            .await
+            .unwrap();
+            // Keep the two timestamps distinct so the ordering assertion is meaningful.
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        // The worker sees both, oldest first.
+        let list = list_goal_check_ins(&w.store, &w.report_actor, goal.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            list.iter().map(|c| c.note.as_str()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert_eq!(list[1].progress_percent, 60);
+        // A manager above the worker sees both.
+        assert_eq!(
+            list_goal_check_ins(&w.store, &w.mgr_actor, goal.id)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        // Someone outside the chain sees an empty list, as with the goal itself.
+        assert!(
+            list_goal_check_ins(&w.store, &w.outsider_actor, goal.id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // A non-self user without FeedbackRead is refused; an unknown goal is not found.
+        let stranger = actor_for(
+            &w.store,
+            &w.owner,
+            &[AccessRole::Employee],
+            None,
+            ActorType::User,
+        )
+        .await;
+        assert!(matches!(
+            list_goal_check_ins(&w.store, &stranger, goal.id).await,
+            Err(Error::Forbidden(_))
+        ));
+        assert!(matches!(
+            list_goal_check_ins(&w.store, &w.mgr_actor, Uuid::nil()).await,
+            Err(Error::NotFound(_))
+        ));
     }
 
     #[tokio::test]
