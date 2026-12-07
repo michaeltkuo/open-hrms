@@ -32,3 +32,11 @@ button.link { background: none; color: var(--accent); padding: 0; }
 .login { max-width: 380px; margin: 12vh auto; display: flex; flex-direction: column; gap: 12px; }
 @media (max-width: 720px) { .shell { grid-template-columns: 1fr; } .sidebar { flex-direction: row; overflow-x: auto; } .content { padding: 16px; } }
 .sidebar .version { padding: 4px 8px 0; font-size: 0.75rem; }
+
+/* WP-312 */
+.banner.ok { background: #eef6f3; border: 1px solid #cfe5dd; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; }
+input[type="checkbox"] { width: auto; }
+fieldset.field { border: 0; padding: 0; margin: 0; }
+fieldset.field legend { color: var(--muted); font-size: 0.88rem; padding: 0; margin-bottom: 4px; }
+fieldset.field label { display: flex; align-items: center; gap: 6px; }
+code.secret { display: block; word-break: break-all; background: #fafaf8; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; font-size: 0.9rem; }
