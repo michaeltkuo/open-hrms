@@ -7,14 +7,15 @@ import { ApiError, get, patch, post } from "../lib/api";
 import type {
   AccessRole,
   Case,
+  CaseAssignee,
   CaseEntry,
+  CaseParty,
   CasePartyRole,
   CaseStatus,
   NewCaseEntry,
   NewCaseParty,
   NewWorkerDocument,
   UpdateCase,
-  UserAccount,
   Worker,
   WorkerDocument,
 } from "../lib/types";
@@ -54,14 +55,19 @@ export function CaseDetailPage() {
     queryFn: () => get<CaseEntry[]>(`/cases/${id}/entries`),
     enabled: id !== "",
   });
-  // Listing accounts is owner-only. When it is refused, assignment and author names fall back to a note.
-  const users = useQuery({ queryKey: ["users"], queryFn: () => get<UserAccount[]>("/users") });
+  const parties = useQuery({
+    queryKey: ["case-parties", id],
+    queryFn: () => get<CaseParty[]>(`/cases/${id}/parties`),
+    enabled: id !== "",
+  });
+  // People who may be assigned to a case. Names for assignees and entry authors come from this list.
+  const assignees = useQuery({ queryKey: ["case-assignees"], queryFn: () => get<CaseAssignee[]>("/cases/assignees") });
   // Workers may be refused to some case handlers; the party form then takes a free-text name only.
   const workers = useQuery({ queryKey: ["workers"], queryFn: () => get<Worker[]>("/workers") });
 
   const [status, setStatus] = useState<CaseStatus | "">("");
   const [outcome, setOutcome] = useState("");
-  const [assignees, setAssignees] = useState<string[] | null>(null);
+  const [assigned, setAssigned] = useState<string[] | null>(null);
 
   const [entryKind, setEntryKind] = useState("note");
   const [entryBody, setEntryBody] = useState("");
@@ -74,6 +80,7 @@ export function CaseDetailPage() {
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["case", id] });
     qc.invalidateQueries({ queryKey: ["case-entries", id] });
+    qc.invalidateQueries({ queryKey: ["case-parties", id] });
     qc.invalidateQueries({ queryKey: ["cases"] });
   };
 
@@ -82,7 +89,7 @@ export function CaseDetailPage() {
     onSuccess: () => {
       setStatus("");
       setOutcome("");
-      setAssignees(null);
+      setAssigned(null);
       refresh();
     },
   });
@@ -128,8 +135,13 @@ export function CaseDetailPage() {
   const canWrite = roles.some((r) => CASE_ROLES.includes(r));
   const canUpload = roles.some((r) => DOCUMENT_ROLES.includes(r));
   const c = kase.data;
-  const nameOf = (uid: string) => users.data?.find((u) => u.id === uid)?.display_name ?? "—";
-  const current = assignees ?? c?.assigned_user_ids ?? [];
+  const nameOf = (uid: string) => assignees.data?.find((u) => u.id === uid)?.display_name ?? "—";
+  const workerName = (wid: string | null) => {
+    const w = workers.data?.find((x) => x.id === wid);
+    return w ? (w.preferred_name || `${w.legal_first_name} ${w.legal_last_name}`) : "Worker";
+  };
+  const partyLabel = (p: CaseParty) => (p.worker_id ? workerName(p.worker_id) : p.name ?? "—");
+  const current = assigned ?? c?.assigned_user_ids ?? [];
   const failure = update.error ?? addEntry.error ?? addParty.error ?? kase.error ?? entries.error;
   const forbidden = kase.error instanceof ApiError && kase.error.status === 403;
   const canEntry = entryBody.trim() !== "" && (entryKind !== "evidence" || (evidenceFile !== null && evidenceFile.size <= MAX_BYTES));
@@ -201,34 +213,30 @@ export function CaseDetailPage() {
           {canWrite && (
             <div className="card">
               <h2>Assignment</h2>
-              {users.error ? (
-                <p className="muted">The account list is available to owners only, so investigators can be assigned by an owner.</p>
-              ) : (
-                <form
-                  className="form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    update.mutate({ assigned_user_ids: current });
-                  }}
-                >
-                  <fieldset className="checks">
-                    <legend>Assigned investigators</legend>
-                    {(users.data ?? []).filter((u) => u.active).map((u) => (
-                      <label key={u.id} className="field check">
-                        <input
-                          type="checkbox"
-                          checked={current.includes(u.id)}
-                          onChange={(e) =>
-                            setAssignees(e.target.checked ? [...current, u.id] : current.filter((x) => x !== u.id))
-                          }
-                        />
-                        <span>{u.display_name}</span>
-                      </label>
-                    ))}
-                  </fieldset>
-                  <button type="submit" disabled={update.isPending || assignees === null}>Save assignment</button>
-                </form>
-              )}
+              <form
+                className="form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  update.mutate({ assigned_user_ids: current });
+                }}
+              >
+                <fieldset className="checks">
+                  <legend>Assigned investigators</legend>
+                  {(assignees.data ?? []).map((u) => (
+                    <label key={u.id} className="field check">
+                      <input
+                        type="checkbox"
+                        checked={current.includes(u.id)}
+                        onChange={(e) =>
+                          setAssigned(e.target.checked ? [...current, u.id] : current.filter((x) => x !== u.id))
+                        }
+                      />
+                      <span>{u.display_name}</span>
+                    </label>
+                  ))}
+                </fieldset>
+                <button type="submit" disabled={update.isPending || assigned === null}>Save assignment</button>
+              </form>
             </div>
           )}
 
@@ -287,7 +295,14 @@ export function CaseDetailPage() {
 
           <div className="card">
             <h2>Parties</h2>
-            <p className="muted">The case response does not list parties, so parties added here are not shown back.</p>
+            <Table
+              rows={parties.data ?? []}
+              empty="No parties added yet."
+              columns={[
+                { header: "Name", cell: (p: CaseParty) => partyLabel(p) },
+                { header: "Role", cell: (p: CaseParty) => PARTY_LABELS[p.role] ?? p.role },
+              ]}
+            />
             {canWrite && (
               <form
                 className="form"

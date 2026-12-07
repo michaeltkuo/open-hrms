@@ -77,8 +77,8 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
   const [checkInGoal, setCheckInGoal] = useState<string | null>(null);
   const [checkInNote, setCheckInNote] = useState("");
   const [checkInProgress, setCheckInProgress] = useState("");
-  // The API has no list endpoint for check-ins, so the latest check-in made in this session is kept here.
-  const [lastCheckIns, setLastCheckIns] = useState<Record<string, GoalCheckIn>>({});
+  // The goal whose check-ins are open below the goals table. Its check-ins load only when opened.
+  const [openGoal, setOpenGoal] = useState<string | null>(null);
 
   const refresh = (key: string) => qc.invalidateQueries({ queryKey: [key, workerId] });
 
@@ -131,7 +131,8 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
     mutationFn: (req: { goal: Goal; note: string; progress_percent: number }) =>
       post<GoalCheckIn>(`/goals/${req.goal.id}/check-ins`, { note: req.note, progress_percent: req.progress_percent }),
     onSuccess: (created) => {
-      setLastCheckIns((prev) => ({ ...prev, [created.goal_id]: created }));
+      qc.invalidateQueries({ queryKey: ["goal-check-ins", created.goal_id] });
+      setOpenGoal(created.goal_id);
       setCheckInGoal(null);
       setCheckInNote("");
       setCheckInProgress("");
@@ -149,6 +150,7 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
   const progress = Number(checkInProgress);
   const progressValid = checkInProgress.trim() !== "" && Number.isInteger(progress) && progress >= 0 && progress <= 100;
   const failure = addNote.error ?? addMeeting.error ?? toggleItem.error ?? addGoal.error ?? setGoalStatus.error ?? checkIn.error;
+  const openedGoal = openGoal ? goals.data?.find((g) => g.id === openGoal) : undefined;
 
   return (
     <div className="card">
@@ -333,11 +335,12 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
               ),
           },
           {
-            header: "Progress",
-            cell: (g: Goal) => {
-              const c = lastCheckIns[g.id];
-              return c ? `${c.progress_percent}% (${c.note})` : "No check-in this session";
-            },
+            header: "Check-ins",
+            cell: (g: Goal) => (
+              <button className="link" onClick={() => setOpenGoal(openGoal === g.id ? null : g.id)}>
+                {openGoal === g.id ? "Hide" : "Show"}
+              </button>
+            ),
           },
           ...(canWrite
             ? [{
@@ -349,6 +352,7 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
             : []),
         ]}
       />
+      {openedGoal && <GoalCheckIns goal={openedGoal} />}
       {canWrite && checkInGoal && (goals.data ?? []).some((g) => g.id === checkInGoal) && (
         <form
           className="form"
@@ -399,6 +403,29 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
           <button type="submit" disabled={addGoal.isPending || goalTitle.trim() === ""}>Add goal</button>
         </form>
       )}
+    </div>
+  );
+}
+
+/** Every check-in on one goal, oldest first (GET /goals/{id}/check-ins). Mounted only while the goal is open. */
+function GoalCheckIns({ goal }: { goal: Goal }) {
+  const checkIns = useQuery({
+    queryKey: ["goal-check-ins", goal.id],
+    queryFn: () => get<GoalCheckIn[]>(`/goals/${goal.id}/check-ins`),
+  });
+  return (
+    <div style={{ marginTop: 12 }}>
+      <h3>Check-ins: {goal.title}</h3>
+      <ErrorBanner error={checkIns.error} />
+      <Table
+        rows={checkIns.data ?? []}
+        empty="No check-ins yet."
+        columns={[
+          { header: "When", cell: (c: GoalCheckIn) => new Date(c.at).toLocaleString() },
+          { header: "Progress", cell: (c: GoalCheckIn) => `${c.progress_percent}%` },
+          { header: "Note", cell: (c: GoalCheckIn) => <span className="pre-wrap">{c.note}</span> },
+        ]}
+      />
     </div>
   );
 }

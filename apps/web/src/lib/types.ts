@@ -2511,3 +2511,25 @@ export interface WorkerOffboarding {
   completed_at: string | null;
   tasks: OffboardingTask[];
 }
+
+/** A party to an HR case (GET /cases/{id}/parties). Either a linked worker or a free-text name. */
+export interface CaseParty {
+  case_id: Uuid;
+  worker_id: Uuid | null;
+  name: string | null;
+  role: CasePartyRole;
+}
+
+/** A person who may be assigned to a case (GET /cases/assignees). */
+export interface CaseAssignee {
+  id: Uuid;
+  display_name: string;
+  email: string;
+}
+
+/** A training item a worker may pick when uploading a certificate (GET /me/training-items). */
+export interface MyTrainingItem {
+  id: Uuid;
+  name: string;
+  kind: TrainingItemKind;
+}

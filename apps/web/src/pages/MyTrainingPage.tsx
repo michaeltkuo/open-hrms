@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post, ApiError } from "../lib/api";
 import type {
+  MyTrainingItem,
   NewWorkerDocument,
   SessionUser,
   TrainingAssignment,
@@ -62,9 +63,16 @@ function readBase64(file: File): Promise<string> {
 export function MyTrainingPage() {
   const me = useQuery({ queryKey: ["me"], queryFn: () => get<SessionUser>("/me") });
   const training = useQuery({ queryKey: ["my-training"], queryFn: () => get<TrainingSummary>("/me/training") });
+  // Every active item a worker may certify, not only the required ones. Refused without a worker record.
+  const choices = useQuery({
+    queryKey: ["my-training-items"],
+    queryFn: () => get<MyTrainingItem[]>("/me/training-items"),
+    enabled: !!me.data?.worker_id,
+  });
 
   const items = training.data?.standing ?? [];
-  const itemName = (id: Uuid) => items.find((s) => s.item_id === id)?.item_name ?? "Unknown item";
+  const itemName = (id: Uuid) =>
+    items.find((s) => s.item_id === id)?.item_name ?? choices.data?.find((c) => c.id === id)?.name ?? "Unknown item";
 
   return (
     <div className="worker-portal">
@@ -117,18 +125,21 @@ export function MyTrainingPage() {
         {me.data && me.data.worker_id === null && (
           <p className="muted">Your worker record could not be found, so you cannot upload a certificate.</p>
         )}
-        {me.data?.worker_id && items.length === 0 && <p className="muted">No required items to certify yet.</p>}
-        {me.data?.worker_id && items.length > 0 && (
-          <UploadForm workerId={me.data.worker_id} items={items} />
+        <ErrorBanner error={choices.error} />
+        {me.data?.worker_id && choices.data && choices.data.length === 0 && (
+          <p className="muted">No training items to certify yet.</p>
+        )}
+        {me.data?.worker_id && choices.data && choices.data.length > 0 && (
+          <UploadForm workerId={me.data.worker_id} items={choices.data} />
         )}
       </section>
     </div>
   );
 }
 
-function UploadForm({ workerId, items }: { workerId: Uuid; items: TrainingItemStanding[] }) {
+function UploadForm({ workerId, items }: { workerId: Uuid; items: MyTrainingItem[] }) {
   const qc = useQueryClient();
-  const [itemId, setItemId] = useState(items[0]?.item_id ?? "");
+  const [itemId, setItemId] = useState(items[0]?.id ?? "");
   const [completedOn, setCompletedOn] = useState("");
   const [expiresOn, setExpiresOn] = useState("");
   const [certificateNumber, setCertificateNumber] = useState("");
@@ -142,7 +153,7 @@ function UploadForm({ workerId, items }: { workerId: Uuid; items: TrainingItemSt
       const contentType = CERT_TYPES[ext];
       if (!contentType) throw new Error("Use a PDF, PNG or JPEG file.");
       if (file.size > MAX_UPLOAD_BYTES) throw new Error("The file is larger than 10 MB.");
-      const itemName = items.find((s) => s.item_id === itemId)?.item_name ?? "Certificate";
+      const itemName = items.find((s) => s.id === itemId)?.name ?? "Certificate";
 
       const doc: NewWorkerDocument = {
         worker_id: workerId,
@@ -188,8 +199,8 @@ function UploadForm({ workerId, items }: { workerId: Uuid; items: TrainingItemSt
       <Field label="Item">
         <select value={itemId} onChange={(e) => setItemId(e.target.value)} required>
           {items.map((s) => (
-            <option key={s.item_id} value={s.item_id}>
-              {s.item_name}
+            <option key={s.id} value={s.id}>
+              {s.name}
             </option>
           ))}
         </select>
