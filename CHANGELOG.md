@@ -32,6 +32,7 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Webhooks: subscribe a URL to events (shift published, timesheet approved, time off approved, …); deliveries are signed with HMAC-SHA256 and retried with backoff (`/webhooks`, owner only) (WP-309).
 - Time-off requests: request by day or part day, holidays skipped, balance checked, approve or deny, cancel (returns the hours), and a team calendar (WP-402).
 - Pay calculation engine: turns time, shifts, work logs, commissions, units, bonuses, reimbursements, time off and holidays into pay lines with overtime on the regular rate and minimum-wage make-up, and explains each line (WP-403).
+- Web: notifications, users with invites, pending agent actions to approve or reject, CSV import with a check before importing, documents (upload, download, archive, expiring soon), and compensation agreements with pay lines and warnings on the worker page (WP-214).
 - Web: weekly schedule with events and shifts, publish drafts, event pages to assign workers (showing conflict warnings), offers to contractors, and approval of shift requests and swaps (WP-311).
 - Web: time entries with missed-punch entries, edits and history; timesheets by pay period with bulk approval; contractor work logs to approve; pay schedules and periods; webhooks (owner only) (WP-312).
 - Worker portal on the phone: my shifts and the open shift board (claim, request, take, drop, swap), a clock with breaks, my timesheet to submit, and contractor work logs (WP-313).

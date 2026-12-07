@@ -62,7 +62,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | [WP-211](work-packages/WP-211-onboarding.md) | Onboarding checklists + forms | C | 201, 206 | ✅ |
 | [WP-210](work-packages/WP-210-offers.md) | Offers end to end | D | 203–209, 211 | ⬜ |
 | [WP-213](work-packages/WP-213-mcp-v02.md) | MCP tools for v0.2 | E | 210–212 | ⬜ |
-| [WP-214](work-packages/WP-214-web-admin-v02.md) | Web: notifications, users, pending, import, documents, agreements | E | 202–208 | ⬜ |
+| [WP-214](work-packages/WP-214-web-admin-v02.md) | Web: notifications, users, pending, import, documents, agreements | E | 202–208 | ✅ |
 | [WP-215](work-packages/WP-215-web-offers-onboarding.md) | Web: templates, offers, onboarding, policies | E | 209–212 | ⬜ |
 | [WP-216](work-packages/WP-216-worker-portal.md) | Web: worker portal + public offer/invite/reset pages | E | 203, 210–212 | ⬜ |
 | [WP-217](work-packages/WP-217-integration.md) | Integration: hourly loop also expires offers and sends onboarding reminders; end-to-end smoke test (offer → accept → onboard) | F | all | ⬜ |
