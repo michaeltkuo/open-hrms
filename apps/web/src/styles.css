@@ -153,3 +153,7 @@ code.secret { display: block; word-break: break-all; background: #fafaf8; border
 .card dt { color: var(--muted); }
 .card dd { margin: 0; }
 .card fieldset.form { margin: 0; }
+
+/* WP-513 */
+.worker-portal .portal-panel h3 { font-size: 1rem; margin: 0; }
+.worker-portal .portal-panel > .portal-task-head { width: 100%; }
