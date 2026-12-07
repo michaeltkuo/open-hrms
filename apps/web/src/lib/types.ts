@@ -1417,3 +1417,144 @@ export interface AgreementCreated {
   agreement: Agreement;
   warnings: AgreementWarning[];
 }
+
+/* WP-216: worker portal and public pages */
+
+/** GET /public/offers/{token} (crates/core/src/offers.rs PublicOffer). `start_date` and `expires_on` are "YYYY-MM-DD". */
+export interface PublicOffer {
+  organization_name: string;
+  candidate_name: string;
+  worker_type: WorkerType;
+  start_date: string;
+  expires_on: string;
+  /** The frozen offer letter as HTML. Show it in a sandboxed iframe. */
+  letter_html: string;
+  consent_text: string;
+}
+
+/** POST /public/offers/{token}/accept response. */
+export interface OfferAcceptResult {
+  signature_id: Uuid;
+  document_id: Uuid;
+}
+
+/** Body of an e-signature (crates/core/src/signatures.rs SignInput). */
+export interface SignInput {
+  typed_name: string;
+  consent: boolean;
+}
+
+/** GET /public/invites/{token} (crates/core/src/accounts.rs InviteView). `expires_at` is an RFC 3339 timestamp. */
+export interface InviteView {
+  email: string;
+  display_name: string;
+  organization_name: string;
+  expires_at: string;
+}
+
+/** One policy as the signed-in worker sees it (GET /me/policies). `html` is a fragment; show it sandboxed. */
+export interface MyPolicy {
+  policy_id: Uuid;
+  title: string;
+  version: number;
+  html: string;
+  requires_signature: boolean;
+  /** RFC 3339 timestamp, or null when not yet acknowledged at this version. */
+  acknowledged_at: string | null;
+}
+
+/** Body of POST /policies/{id}/acknowledge. `version` must be the policy's current version. */
+export interface PolicyAcknowledgeInput {
+  version: number;
+  typed_name?: string;
+  consent: boolean;
+}
+
+/** A form field's type (crates/core/src/forms.rs FieldKind). Money is whole cents. */
+export type FormFieldKind =
+  | { type: "text" }
+  | { type: "date" }
+  | { type: "choice"; options: string[] }
+  | { type: "money" }
+  | { type: "integer" }
+  | { type: "bool" }
+  | { type: "ssn" };
+
+/** One question on an onboarding form. */
+export interface FormField {
+  key: string;
+  label: string;
+  kind: FormFieldKind;
+  required: boolean;
+  help: string;
+}
+
+/** An onboarding form definition (GET /forms). `attestation` is the statement the person signs, when there is one. */
+export interface FormDef {
+  key: string;
+  title: string;
+  fields: FormField[];
+  attestation: string | null;
+}
+
+/** What an onboarding task asks for (crates/core/src/onboarding.rs TaskKind). */
+export type OnboardingTaskKind = "form" | "upload" | "acknowledgement" | "employer" | "custom";
+/** Open until completed or waived. */
+export type OnboardingTaskStatus = "open" | "done" | "waived";
+/** Checklist state. */
+export type OnboardingChecklistStatus = "open" | "complete" | "cancelled";
+/** Who does a task (crates/core/src/rules.rs Assignee). */
+export type TaskAssignee = "worker" | "employer";
+
+/** One item on a checklist (GET /me/onboarding). */
+export interface OnboardingTask {
+  id: Uuid;
+  organization_id: Uuid;
+  checklist_id: Uuid;
+  worker_id: Uuid;
+  position: number;
+  key: string;
+  title: string;
+  kind: OnboardingTaskKind;
+  assignee: TaskAssignee;
+  required: boolean;
+  /** "YYYY-MM-DD" */
+  due_date: string | null;
+  form_key: string | null;
+  policy_id: Uuid | null;
+  document_id: Uuid | null;
+  status: OnboardingTaskStatus;
+  completed_by: Uuid | null;
+  completed_at: string | null;
+  note: string | null;
+  source: string | null;
+}
+
+/** A worker's onboarding checklist (GET /me/onboarding). `tasks` is in position order. */
+export interface OnboardingChecklist {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  status: OnboardingChecklistStatus;
+  /** "YYYY-MM-DD" */
+  start_date: string;
+  state: string;
+  created_by: Uuid;
+  created_at: string;
+  completed_at: string | null;
+  tasks: OnboardingTask[];
+}
+
+/** Body of POST /onboarding-tasks/{id}/complete. Unknown keys are rejected by the API. */
+export interface OnboardingCompleteInput {
+  answers?: Record<string, unknown>;
+  document_id?: Uuid;
+  attest?: boolean;
+  note?: string;
+}
+
+/** Body of PATCH /workers/{id}/sensitive for the portal's Tax ID card. `null` clears a value. */
+export interface SensitiveTinPatch {
+  tin?: string | null;
+  tin_type?: TinType | null;
+}
