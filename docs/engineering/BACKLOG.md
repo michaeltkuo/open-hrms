@@ -60,7 +60,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | [WP-209](work-packages/WP-209-templates.md) | Templates + merge renderer | B | 204 | ✅ |
 | [WP-212](work-packages/WP-212-policies.md) | Policies + acknowledgements | C | 204, 209 | ✅ |
 | [WP-211](work-packages/WP-211-onboarding.md) | Onboarding checklists + forms | C | 201, 206 | ✅ |
-| [WP-210](work-packages/WP-210-offers.md) | Offers end to end | D | 203–209, 211 | ⬜ |
+| [WP-210](work-packages/WP-210-offers.md) | Offers end to end | D | 203–209, 211 | ✅ |
 | [WP-213](work-packages/WP-213-mcp-v02.md) | MCP tools for v0.2 | E | 210–212 | ⬜ |
 | [WP-214](work-packages/WP-214-web-admin-v02.md) | Web: notifications, users, pending, import, documents, agreements | E | 202–208 | ✅ |
 | [WP-215](work-packages/WP-215-web-offers-onboarding.md) | Web: templates, offers, onboarding, policies | E | 209–212 | ⬜ |
@@ -73,6 +73,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 - Investigator role has no access until HR cases (v0.5).
 - Job roles' pay basis lacks `per_unit` and `commission` (agreements have them), so the events-studio starter kit's Editor role uses project_fee. Add both bases to roles (found by WP-508).
 - HR cases: investigators can't upload evidence themselves (needs DocumentsWrite + ConfidentialAccess); goal check-ins have no read route; offboarding can't be cancelled; approved future time off isn't reversed at offboarding.
+- Offer expiry and other periodic jobs need the scheduler (WP-217). MCP has no list_pay_schedules tool (agents can't discover schedule ids).
 - Time-off denial and timesheet approval don't notify the worker; self-approval of one's own timesheet isn't blocked (WP-306, WP-402).
 - Manager scoping to their own reports (PLT-2, v0.5).
 
@@ -94,7 +95,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-307](work-packages/WP-307-overtime.md) | Overtime + regular-rate engine (pure) | — | ✅ |
 | [WP-308](work-packages/WP-308-work-logs.md) | Contractor work logs | — | ✅ |
 | [WP-309](work-packages/WP-309-webhooks.md) | Webhooks: subscriptions + signed delivery | 300 | ✅ |
-| [WP-310](work-packages/WP-310-mcp-v03.md) | MCP tools v0.3 | 301–309 | ⬜ |
+| [WP-310](work-packages/WP-310-mcp-v03.md) | MCP tools v0.3 | 301–309 | ✅ |
 | [WP-311](work-packages/WP-311-schedule.md) | Web: scheduling + shift board | 302–304 | ✅ |
 | [WP-312](work-packages/WP-312-time.md) | Web: time, timesheets, work logs, pay schedules, webhooks | 301, 305–309 | ✅ |
 | [WP-313](work-packages/WP-313-portal-v03.md) | Portal: my shifts, board, clock, work logs | 302–308 | ✅ |
@@ -122,7 +123,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | WP | Title | Depends on | Status |
 |---|---|---|---|
 | [WP-501](work-packages/WP-501-feedback.md) | Feedback, 1:1s, goals | — | ✅ |
-| [WP-502](work-packages/WP-502-corrective.md) | Corrective actions / PIPs | — | ⬜ |
+| [WP-502](work-packages/WP-502-corrective.md) | Corrective actions / PIPs | — | ✅ |
 | [WP-503](work-packages/WP-503-cases.md) | HR cases | — | ✅ |
 | [WP-504](work-packages/WP-504-training.md) | Training + certifications | — | ✅ |
 | [WP-505](work-packages/WP-505-offboarding.md) | Offboarding | — | ✅ |
