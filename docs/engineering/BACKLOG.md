@@ -73,7 +73,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 - Investigator role has no access until HR cases (v0.5).
 - Job roles' pay basis lacks `per_unit` and `commission` (agreements have them), so the events-studio starter kit's Editor role uses project_fee. Add both bases to roles (found by WP-508).
 - HR cases: investigators can't upload evidence themselves (needs DocumentsWrite + ConfidentialAccess); offboarding can't be cancelled; approved future time off isn't reversed at offboarding.
-- Offer expiry and other periodic jobs need the scheduler (WP-217). MCP has no list_pay_schedules tool (agents can't discover schedule ids).
+- Offer expiry and other periodic jobs need the scheduler (WP-217).
 - Time-off denial and timesheet approval don't notify the worker; self-approval of one's own timesheet isn't blocked (WP-306, WP-402).
 - HR case and training attachments show without a download link (an anchor can't send the bearer token) (WP-511).
 - Workers can't report a concern anonymously (`NewSelfCase` has no anonymous flag) (WP-513).
@@ -117,7 +117,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-406](work-packages/WP-406-exports.md) | Export profiles + pay-entry worksheet | 404 | ✅ |
 | [WP-407](work-packages/WP-407-contractor-payments.md) | Contractor payments | — | ✅ |
 | [WP-408](work-packages/WP-408-year-end.md) | Year-end center + 1099-NEC export | 404, 407 | ✅ |
-| [WP-409](work-packages/WP-409-mcp-v04.md) | MCP tools v0.4 | 401–408 | ⬜ |
+| [WP-409](work-packages/WP-409-mcp-v04.md) | MCP tools v0.4 | 401–408 | ✅ |
 | [WP-411](work-packages/WP-411-time-off.md) | Web: time off | 401, 402 | ✅ |
 | [WP-412](work-packages/WP-412-pay.md) | Web: pay runs, inputs, exports, contractor payments, year-end | 404–408 | ✅ |
 | [WP-413](work-packages/WP-413-portal-v04.md) | Portal: time off, pay and tax documents | 401–408 | ✅ |
