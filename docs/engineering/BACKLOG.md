@@ -70,10 +70,8 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 ### Deferred from the trial (not in v0.1.1)
 - A work location under an inactive legal employer can't be edited at all, not even deactivated (WP-113 check is too broad).
 - Employees may edit only custom fields marked employee-editable (F16): add with the v0.2 portal or v0.5 permissions.
-- Investigator role has no access until HR cases (v0.5).
 - Job roles' pay basis lacks `per_unit` and `commission` (agreements have them), so the events-studio starter kit's Editor role uses project_fee. Add both bases to roles (found by WP-508).
 - HR cases: investigators can't upload evidence themselves (needs DocumentsWrite + ConfidentialAccess); offboarding can't be cancelled; approved future time off isn't reversed at offboarding.
-
 - Time-off denial and timesheet approval don't notify the worker; self-approval of one's own timesheet isn't blocked (WP-306, WP-402).
 - HR case and training attachments show without a download link (an anchor can't send the bearer token) (WP-511).
 - Workers can't report a concern anonymously (`NewSelfCase` has no anonymous flag) (WP-513).
@@ -140,3 +138,4 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-512](work-packages/WP-512-reports.md) | Web: reports, compliance, terminology | 506–508 | ✅ |
 | [WP-513](work-packages/WP-513-portal-v05.md) | Portal: feedback, goals, training, cases, offboarding | 501–505 | ✅ |
 | [WP-514](work-packages/WP-514-people-api-gaps.md) | API gaps for the people pages: case parties, case assignees, worker training items; wire them in | 511, 513 | ✅ |
+| [WP-515](work-packages/WP-515-hardening.md) | Hardening: role pay bases, location deactivation, notifications, no self-approval, cancel offboarding, time off at offboarding, web type cleanup | 509 | ⬜ |
