@@ -159,3 +159,7 @@ code.secret { display: block; word-break: break-all; background: #fafaf8; border
 .card h3 { margin: 16px 0 8px; font-size: 1rem; }
 .card fieldset.checks { margin-top: 4px; }
 .row-actions button.link { margin-right: 8px; }
+
+/* WP-513 */
+.worker-portal .portal-panel h3 { font-size: 1rem; margin: 0; }
+.worker-portal .portal-panel > .portal-task-head { width: 100%; }

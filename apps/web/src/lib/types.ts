@@ -2274,3 +2274,240 @@ export interface JobRoleRef {
   id: Uuid;
   name: string;
 }
+
+// WP-513: worker portal (my growth, my training, my cases, my offboarding).
+// Mirrors the JSON of the GET/POST routes in crates/api/src/routes/{feedback,training,cases,offboarding,corrective}.rs.
+
+/** Feedback visibility (crates/core/src/feedback.rs Visibility). */
+
+/** Feedback note kind (crates/core/src/feedback.rs NoteKind). */
+
+/** A note about a worker; `GET /me/feedback` returns only the ones shared with the worker. */
+export interface FeedbackNote {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  author_user_id: Uuid;
+  kind: FeedbackNoteKind;
+  visibility: FeedbackVisibility;
+  body: string;
+  shift_id: Uuid | null;
+  event_id: Uuid | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** An agenda or action item inside a one-on-one. */
+export interface FeedbackActionItem {
+  text: string;
+  owner: "worker" | "manager";
+  /** "YYYY-MM-DD" */
+  due: string | null;
+  done: boolean;
+}
+
+/** A one-on-one meeting record. */
+export interface FeedbackOneOnOne {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  manager_user_id: Uuid;
+  /** "YYYY-MM-DD" */
+  held_on: string;
+  notes: string;
+  shared: boolean;
+  action_items: FeedbackActionItem[];
+  /** "YYYY-MM-DD" */
+  next_on: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Goal lifecycle (crates/core/src/feedback.rs GoalStatus). */
+export type FeedbackGoalStatus = "active" | "achieved" | "dropped";
+
+/** A goal set for a worker. */
+export interface FeedbackGoal {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  title: string;
+  description: string | null;
+  /** "YYYY-MM-DD" */
+  due: string | null;
+  status: FeedbackGoalStatus;
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A progress entry on a goal, from `GET /goals/{id}/check-ins`. */
+export interface FeedbackGoalCheckIn {
+  id: Uuid;
+  goal_id: Uuid;
+  author_user_id: Uuid;
+  note: string;
+  /** 0..=100 */
+  progress_percent: number;
+  at: string;
+}
+
+/** `GET /me/feedback` response (crates/core/src/feedback.rs MyFeedback). */
+export interface FeedbackMine {
+  notes: FeedbackNote[];
+  one_on_ones: FeedbackOneOnOne[];
+  goals: FeedbackGoal[];
+}
+
+/** Item kind (crates/core/src/training.rs ItemKind). */
+
+/** Standing on one required item (crates/core/src/training.rs Standing). */
+
+/** Standing of the worker on one item. */
+export interface TrainingItemStanding {
+  item_id: Uuid;
+  item_name: string;
+  standing: TrainingStanding;
+}
+
+/** A completion of an item by a worker. */
+export interface TrainingRecord {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  item_id: Uuid;
+  /** "YYYY-MM-DD" */
+  completed_on: string;
+  /** "YYYY-MM-DD" */
+  expires_on: string | null;
+  document_id: Uuid | null;
+  certificate_number: string | null;
+  verified_by: Uuid | null;
+  created_at: string;
+}
+
+/** Assignment status (crates/core/src/training.rs AssignmentStatus). */
+
+/** A request for the worker to complete an item by a due date. */
+export interface TrainingAssignment {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  item_id: Uuid;
+  /** "YYYY-MM-DD" */
+  due_on: string;
+  status: TrainingAssignmentStatus;
+  assigned_by: Uuid;
+  created_at: string;
+}
+
+/** `GET /me/training` response (crates/core/src/training.rs TrainingSummary). */
+export interface TrainingSummary {
+  standing: TrainingItemStanding[];
+  records: TrainingRecord[];
+  assignments: TrainingAssignment[];
+}
+
+/** Case type (crates/core/src/cases.rs CaseType). */
+
+/** Case status (crates/core/src/cases.rs CaseStatus). */
+
+/** A case as the reporting worker sees it (crates/core/src/cases.rs MyCase). */
+export interface MyCase {
+  id: Uuid;
+  number: string;
+  case_type: CaseType;
+  status: CaseStatus;
+  title: string;
+  /** "YYYY-MM-DD" */
+  opened_on: string;
+  /** "YYYY-MM-DD" */
+  closed_on: string | null;
+  updated_at: string;
+}
+
+/** POST /me/cases body (crates/core/src/cases.rs NewSelfCase). Unknown fields are rejected. */
+export interface NewSelfCase {
+  case_type: CaseType;
+  title: string;
+  summary: string;
+}
+
+/** Corrective level (crates/core/src/corrective.rs CorrectiveLevel). */
+
+/** Corrective status (crates/core/src/corrective.rs CorrectiveStatus). */
+
+/** Outcome of a closed PIP (crates/core/src/corrective.rs PipOutcome). */
+
+/** A corrective action as the worker sees it (`GET /me/corrective-actions`). */
+export interface CorrectiveAction {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  level: CorrectiveLevel;
+  /** "YYYY-MM-DD" */
+  incident_date: string;
+  summary: string;
+  details: string;
+  expectations: string;
+  consequences: string;
+  /** "YYYY-MM-DD", set only for a PIP */
+  pip_start: string | null;
+  /** "YYYY-MM-DD", set only for a PIP */
+  pip_end: string | null;
+  status: CorrectiveStatus;
+  issued_at: string | null;
+  issued_by: Uuid | null;
+  acknowledged_at: string | null;
+  signature_id: Uuid | null;
+  worker_comment: string | null;
+  outcome: PipOutcome | null;
+  closed_at: string | null;
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /corrective-actions/{id}/acknowledge body (crates/core/src/corrective.rs AcknowledgeCorrectiveAction). */
+export interface AcknowledgeCorrectiveAction {
+  typed_name: string;
+  consent: boolean;
+  comment?: string;
+}
+
+/** Acknowledge response (crates/core/src/corrective.rs AcknowledgedCorrectiveAction). */
+export interface AcknowledgedCorrectiveAction {
+  action: CorrectiveAction;
+  note: string;
+}
+
+/** Offboarding status (crates/core/src/offboarding.rs OffboardingStatus). */
+
+/** Offboarding task status (crates/core/src/offboarding.rs TaskStatus). */
+
+/** One offboarding task. */
+export interface OffboardingTask {
+  id: Uuid;
+  offboarding_id: Uuid;
+  key: string;
+  title: string;
+  /** "employer", "worker" or "manager" */
+  assignee: string;
+  /** "YYYY-MM-DD" */
+  due_on: string | null;
+  status: OffboardingTaskStatus;
+  note: string | null;
+  completed_by: Uuid | null;
+  completed_at: string | null;
+  position: number;
+}
+
+/** `GET /me/offboarding` item: the worker's own tasks only (crates/core/src/offboarding.rs WorkerOffboarding). */
+export interface WorkerOffboarding {
+  id: Uuid;
+  /** "YYYY-MM-DD" */
+  last_day: string;
+  status: OffboardingStatus;
+  completed_at: string | null;
+  tasks: OffboardingTask[];
+}
