@@ -119,3 +119,9 @@ code.secret { display: block; word-break: break-all; background: #fafaf8; border
 .banner.notice { background: #eef6ee; border: 1px solid #c5dfc5; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; }
 .banner.warn { background: #fdf8e1; border: 1px solid #ecd98a; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; }
 .banner.warn ul { margin: 6px 0 0; padding-left: 20px; }
+
+/* WP-511 */
+.pre-wrap { white-space: pre-wrap; }
+.card h3 { margin: 16px 0 8px; font-size: 1rem; }
+.card fieldset.checks { margin-top: 4px; }
+.row-actions button.link { margin-right: 8px; }

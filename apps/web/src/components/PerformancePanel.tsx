@@ -1,4 +1,404 @@
-/** Worker page panel. Built by WP-511. (v0.3-v0.5 scaffold stub) */
-export function PerformancePanel(_props: { workerId: string }) {
-  return null;
+/** Worker page panel (WP-501): feedback notes, one-on-ones and goals with check-ins. Hides itself when the API
+ * returns 403. Write controls follow the grants in `FeedbackWrite` (crates/core/src/auth.rs). */
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError, get, patch, post } from "../lib/api";
+import type {
+  AccessRole,
+  FeedbackActionItem,
+  FeedbackNote,
+  FeedbackNoteKind,
+  FeedbackVisibility,
+  Goal,
+  GoalCheckIn,
+  GoalStatus,
+  OneOnOne,
+  Worker,
+} from "../lib/types";
+import { ErrorBanner, Field, Table } from "./ui";
+import { errorText, useCurrentUser } from "./TimeOffPanel";
+
+const WRITE_ROLES: AccessRole[] = ["owner", "hr_admin", "manager"];
+
+const NOTE_KIND_LABELS: Record<FeedbackNoteKind, string> = {
+  praise: "Praise",
+  coaching: "Coaching",
+  observation: "Observation",
+  contractor_performance: "Contractor performance",
+};
+
+const VISIBILITY_LABELS: Record<FeedbackVisibility, string> = {
+  private: "Private (author only)",
+  shared: "Shared with the worker",
+  hr_only: "HR only",
+};
+
+const GOAL_STATUS_LABELS: Record<GoalStatus, string> = {
+  active: "Active",
+  achieved: "Achieved",
+  dropped: "Dropped",
+};
+
+const isForbidden = (e: unknown) => e instanceof ApiError && e.status === 403;
+const day = (iso: string) => new Date(iso).toLocaleDateString();
+
+export function PerformancePanel({ workerId }: { workerId: string }) {
+  const qc = useQueryClient();
+  const me = useCurrentUser();
+  const worker = useQuery({ queryKey: ["worker", workerId], queryFn: () => get<Worker>(`/workers/${workerId}`) });
+  const notes = useQuery({
+    queryKey: ["feedback-notes", workerId],
+    queryFn: () => get<FeedbackNote[]>(`/workers/${workerId}/feedback`),
+  });
+  const meetings = useQuery({
+    queryKey: ["one-on-ones", workerId],
+    queryFn: () => get<OneOnOne[]>(`/workers/${workerId}/one-on-ones`),
+  });
+  const goals = useQuery({ queryKey: ["goals", workerId], queryFn: () => get<Goal[]>(`/workers/${workerId}/goals`) });
+
+  // Note form
+  const [noteKind, setNoteKind] = useState<FeedbackNoteKind | "">("");
+  const [noteVisibility, setNoteVisibility] = useState<FeedbackVisibility>("private");
+  const [noteBody, setNoteBody] = useState("");
+
+  // 1:1 form
+  const [heldOn, setHeldOn] = useState("");
+  const [meetingNotes, setMeetingNotes] = useState("");
+  const [meetingShared, setMeetingShared] = useState(false);
+  const [nextOn, setNextOn] = useState("");
+  const [pendingItems, setPendingItems] = useState<FeedbackActionItem[]>([]);
+  const [itemText, setItemText] = useState("");
+  const [itemOwner, setItemOwner] = useState<"worker" | "manager">("worker");
+
+  // Goal form and check-in form
+  const [goalTitle, setGoalTitle] = useState("");
+  const [goalDescription, setGoalDescription] = useState("");
+  const [goalDue, setGoalDue] = useState("");
+  const [checkInGoal, setCheckInGoal] = useState<string | null>(null);
+  const [checkInNote, setCheckInNote] = useState("");
+  const [checkInProgress, setCheckInProgress] = useState("");
+  // The API has no list endpoint for check-ins, so the latest check-in made in this session is kept here.
+  const [lastCheckIns, setLastCheckIns] = useState<Record<string, GoalCheckIn>>({});
+
+  const refresh = (key: string) => qc.invalidateQueries({ queryKey: [key, workerId] });
+
+  const addNote = useMutation({
+    mutationFn: (body: { kind: FeedbackNoteKind; visibility: FeedbackVisibility; body: string }) =>
+      post<FeedbackNote>(`/workers/${workerId}/feedback`, body),
+    onSuccess: () => {
+      setNoteBody("");
+      setNoteKind("");
+      refresh("feedback-notes");
+    },
+  });
+
+  const addMeeting = useMutation({
+    mutationFn: (body: { held_on: string; notes: string; shared: boolean; action_items: FeedbackActionItem[]; next_on: string | null }) =>
+      post<OneOnOne>(`/workers/${workerId}/one-on-ones`, body),
+    onSuccess: () => {
+      setHeldOn("");
+      setMeetingNotes("");
+      setMeetingShared(false);
+      setNextOn("");
+      setPendingItems([]);
+      refresh("one-on-ones");
+    },
+  });
+
+  const toggleItem = useMutation({
+    mutationFn: (req: { meeting: OneOnOne; items: FeedbackActionItem[] }) =>
+      patch<OneOnOne>(`/one-on-ones/${req.meeting.id}`, { action_items: req.items }),
+    onSuccess: () => refresh("one-on-ones"),
+  });
+
+  const addGoal = useMutation({
+    mutationFn: (body: { title: string; description: string | null; due: string | null }) =>
+      post<Goal>(`/workers/${workerId}/goals`, body),
+    onSuccess: () => {
+      setGoalTitle("");
+      setGoalDescription("");
+      setGoalDue("");
+      refresh("goals");
+    },
+  });
+
+  const setGoalStatus = useMutation({
+    mutationFn: (req: { goal: Goal; status: GoalStatus }) => patch<Goal>(`/goals/${req.goal.id}`, { status: req.status }),
+    onSuccess: () => refresh("goals"),
+  });
+
+  const checkIn = useMutation({
+    mutationFn: (req: { goal: Goal; note: string; progress_percent: number }) =>
+      post<GoalCheckIn>(`/goals/${req.goal.id}/check-ins`, { note: req.note, progress_percent: req.progress_percent }),
+    onSuccess: (created) => {
+      setLastCheckIns((prev) => ({ ...prev, [created.goal_id]: created }));
+      setCheckInGoal(null);
+      setCheckInNote("");
+      setCheckInProgress("");
+    },
+  });
+
+  if ([notes, meetings, goals].some((q) => isForbidden(q.error))) return null;
+
+  const canWrite = !!me.data && me.data.roles.some((r) => WRITE_ROLES.includes(r));
+  const kindOptions: FeedbackNoteKind[] =
+    worker.data?.worker_type === "contractor"
+      ? ["contractor_performance"]
+      : ["praise", "coaching", "observation"];
+  const activeKind = noteKind || kindOptions[0];
+  const progress = Number(checkInProgress);
+  const progressValid = checkInProgress.trim() !== "" && Number.isInteger(progress) && progress >= 0 && progress <= 100;
+  const failure = addNote.error ?? addMeeting.error ?? toggleItem.error ?? addGoal.error ?? setGoalStatus.error ?? checkIn.error;
+
+  return (
+    <div className="card">
+      <h2>Performance</h2>
+      <ErrorBanner error={failure ? errorText(failure) : notes.error ?? meetings.error ?? goals.error} />
+
+      <h3>Feedback notes</h3>
+      <Table
+        rows={notes.data ?? []}
+        empty="No feedback notes yet."
+        columns={[
+          { header: "Date", cell: (n: FeedbackNote) => day(n.created_at) },
+          { header: "Kind", cell: (n: FeedbackNote) => NOTE_KIND_LABELS[n.kind] },
+          { header: "Visibility", cell: (n: FeedbackNote) => VISIBILITY_LABELS[n.visibility] },
+          { header: "Note", cell: (n: FeedbackNote) => <span className="pre-wrap">{n.body}</span> },
+        ]}
+      />
+      {canWrite && (
+        <form
+          className="form"
+          style={{ marginTop: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (noteBody.trim() === "") return;
+            addNote.mutate({ kind: activeKind, visibility: noteVisibility, body: noteBody.trim() });
+          }}
+        >
+          <div className="row">
+            <Field label="Kind">
+              <select value={activeKind} onChange={(e) => setNoteKind(e.target.value as FeedbackNoteKind)}>
+                {kindOptions.map((k) => <option key={k} value={k}>{NOTE_KIND_LABELS[k]}</option>)}
+              </select>
+            </Field>
+            <Field label="Visibility">
+              <select value={noteVisibility} onChange={(e) => setNoteVisibility(e.target.value as FeedbackVisibility)}>
+                <option value="private">{VISIBILITY_LABELS.private}</option>
+                <option value="shared">{VISIBILITY_LABELS.shared}</option>
+              </select>
+            </Field>
+          </div>
+          <Field label="Note">
+            <textarea rows={3} value={noteBody} onChange={(e) => setNoteBody(e.target.value)} />
+          </Field>
+          <button type="submit" disabled={addNote.isPending || noteBody.trim() === ""}>Add note</button>
+        </form>
+      )}
+
+      <h3 style={{ marginTop: 24 }}>One-on-ones</h3>
+      <Table
+        rows={meetings.data ?? []}
+        empty="No one-on-ones recorded."
+        columns={[
+          { header: "Held on", cell: (m: OneOnOne) => m.held_on },
+          { header: "Notes", cell: (m: OneOnOne) => <span className="pre-wrap">{m.notes || "—"}</span> },
+          {
+            header: "Action items",
+            cell: (m: OneOnOne) =>
+              m.action_items.length === 0 ? (
+                "—"
+              ) : (
+                <ul className="plain">
+                  {m.action_items.map((item, i) => (
+                    <li key={i}>
+                      <label className="field check">
+                        <input
+                          type="checkbox"
+                          checked={item.done}
+                          disabled={!canWrite || toggleItem.isPending}
+                          onChange={(e) =>
+                            toggleItem.mutate({
+                              meeting: m,
+                              items: m.action_items.map((x, j) => (j === i ? { ...x, done: e.target.checked } : x)),
+                            })
+                          }
+                        />
+                        <span>{item.text} <small className="muted">({item.owner}{item.due ? `, due ${item.due}` : ""})</small></span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              ),
+          },
+          { header: "Next", cell: (m: OneOnOne) => m.next_on ?? "—" },
+          { header: "Shared", cell: (m: OneOnOne) => (m.shared ? "Yes" : "No") },
+        ]}
+      />
+      {canWrite && (
+        <form
+          className="form"
+          style={{ marginTop: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (heldOn === "") return;
+            addMeeting.mutate({
+              held_on: heldOn,
+              notes: meetingNotes,
+              shared: meetingShared,
+              action_items: pendingItems,
+              next_on: nextOn === "" ? null : nextOn,
+            });
+          }}
+        >
+          <div className="row">
+            <Field label="Held on">
+              <input type="date" value={heldOn} onChange={(e) => setHeldOn(e.target.value)} />
+            </Field>
+            <Field label="Next meeting">
+              <input type="date" value={nextOn} onChange={(e) => setNextOn(e.target.value)} />
+            </Field>
+          </div>
+          <Field label="Agenda and notes">
+            <textarea rows={3} value={meetingNotes} onChange={(e) => setMeetingNotes(e.target.value)} />
+          </Field>
+          <label className="field check">
+            <input type="checkbox" checked={meetingShared} onChange={(e) => setMeetingShared(e.target.checked)} />
+            <span>Share the notes with the worker</span>
+          </label>
+          <fieldset className="field">
+            <legend className="muted">Action items</legend>
+            {pendingItems.length > 0 && (
+              <ul className="plain">
+                {pendingItems.map((item, i) => (
+                  <li key={i}>
+                    {item.text} <small className="muted">({item.owner})</small>{" "}
+                    <button type="button" className="link" onClick={() => setPendingItems((p) => p.filter((_, j) => j !== i))}>Remove</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="row">
+              <input placeholder="Action item" value={itemText} onChange={(e) => setItemText(e.target.value)} />
+              <select value={itemOwner} onChange={(e) => setItemOwner(e.target.value as "worker" | "manager")}>
+                <option value="worker">Worker</option>
+                <option value="manager">Manager</option>
+              </select>
+              <button
+                type="button"
+                disabled={itemText.trim() === ""}
+                onClick={() => {
+                  setPendingItems((p) => [...p, { text: itemText.trim(), owner: itemOwner, due: null, done: false }]);
+                  setItemText("");
+                }}
+              >
+                Add item
+              </button>
+            </div>
+          </fieldset>
+          <button type="submit" disabled={addMeeting.isPending || heldOn === ""}>Record one-on-one</button>
+        </form>
+      )}
+
+      <h3 style={{ marginTop: 24 }}>Goals</h3>
+      <Table
+        rows={goals.data ?? []}
+        empty="No goals set."
+        columns={[
+          {
+            header: "Goal",
+            cell: (g: Goal) => (
+              <>
+                {g.title}
+                {g.description && <small className="muted"><br />{g.description}</small>}
+              </>
+            ),
+          },
+          { header: "Due", cell: (g: Goal) => g.due ?? "—" },
+          {
+            header: "Status",
+            cell: (g: Goal) =>
+              canWrite ? (
+                <select
+                  value={g.status}
+                  disabled={setGoalStatus.isPending}
+                  onChange={(e) => setGoalStatus.mutate({ goal: g, status: e.target.value as GoalStatus })}
+                >
+                  {(Object.keys(GOAL_STATUS_LABELS) as GoalStatus[]).map((s) => (
+                    <option key={s} value={s}>{GOAL_STATUS_LABELS[s]}</option>
+                  ))}
+                </select>
+              ) : (
+                GOAL_STATUS_LABELS[g.status]
+              ),
+          },
+          {
+            header: "Progress",
+            cell: (g: Goal) => {
+              const c = lastCheckIns[g.id];
+              return c ? `${c.progress_percent}% (${c.note})` : "No check-in this session";
+            },
+          },
+          ...(canWrite
+            ? [{
+                header: "",
+                cell: (g: Goal) => (
+                  <button className="link" onClick={() => setCheckInGoal(checkInGoal === g.id ? null : g.id)}>Check in</button>
+                ),
+              }]
+            : []),
+        ]}
+      />
+      {canWrite && checkInGoal && (goals.data ?? []).some((g) => g.id === checkInGoal) && (
+        <form
+          className="form"
+          style={{ marginTop: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const goal = goals.data?.find((g) => g.id === checkInGoal);
+            if (!goal || !progressValid || checkInNote.trim() === "") return;
+            checkIn.mutate({ goal, note: checkInNote.trim(), progress_percent: progress });
+          }}
+        >
+          <div className="row">
+            <Field label="Progress (%)">
+              <input type="number" min={0} max={100} value={checkInProgress} onChange={(e) => setCheckInProgress(e.target.value)} />
+            </Field>
+            <Field label="Check-in note">
+              <input value={checkInNote} onChange={(e) => setCheckInNote(e.target.value)} />
+            </Field>
+          </div>
+          <button type="submit" disabled={checkIn.isPending || !progressValid || checkInNote.trim() === ""}>Save check-in</button>
+        </form>
+      )}
+      {canWrite && (
+        <form
+          className="form"
+          style={{ marginTop: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (goalTitle.trim() === "") return;
+            addGoal.mutate({
+              title: goalTitle.trim(),
+              description: goalDescription.trim() === "" ? null : goalDescription.trim(),
+              due: goalDue === "" ? null : goalDue,
+            });
+          }}
+        >
+          <div className="row">
+            <Field label="Goal">
+              <input value={goalTitle} onChange={(e) => setGoalTitle(e.target.value)} />
+            </Field>
+            <Field label="Due">
+              <input type="date" value={goalDue} onChange={(e) => setGoalDue(e.target.value)} />
+            </Field>
+          </div>
+          <Field label="Description">
+            <input value={goalDescription} onChange={(e) => setGoalDescription(e.target.value)} />
+          </Field>
+          <button type="submit" disabled={addGoal.isPending || goalTitle.trim() === ""}>Add goal</button>
+        </form>
+      )}
+    </div>
+  );
 }
