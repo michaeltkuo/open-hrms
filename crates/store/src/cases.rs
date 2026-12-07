@@ -801,6 +801,63 @@ pub async fn my_cases(store: &Store, actor: &Actor) -> Result<Vec<MyCase>> {
     Ok(out)
 }
 
+/// A person who may be assigned to a case (`GET /cases/assignees`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CaseAssignee {
+    pub id: Uuid,
+    pub display_name: String,
+    pub email: String,
+}
+
+/// The parties to a case, oldest first. Same access and visibility as `get_case`, and audited as a
+/// `view` of the case in the same way.
+pub async fn list_parties(store: &Store, actor: &Actor, case_id: Uuid) -> Result<Vec<CaseParty>> {
+    actor.require(Permission::CasesAccess)?;
+    let mut tx = store.begin().await?;
+    let (_, parties) = load_visible(&mut tx, actor, case_id).await?;
+    audit_view(&mut tx, actor, case_id).await?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(parties)
+}
+
+/// Active users in the organization whose roles grant `CasesAccess`, ordered by display name.
+/// The list is derived from `hrms_core::auth::Permission::CasesAccess`. `CasesAccess` required.
+pub async fn list_assignees(store: &Store, actor: &Actor) -> Result<Vec<CaseAssignee>> {
+    actor.require(Permission::CasesAccess)?;
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT u.id, u.display_name, u.email, r.role FROM users u
+         JOIN user_roles r ON r.user_id = u.id
+         WHERE u.organization_id = ? AND u.active = 1
+         ORDER BY u.display_name, u.id",
+    )
+    .bind(actor.organization_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    // Rows for one user are adjacent (ordered by name, then id), so group them as they come.
+    let mut grouped: Vec<(CaseAssignee, Vec<hrms_core::auth::AccessRole>)> = Vec::new();
+    for (id, display_name, email, role) in rows {
+        let role = hrms_core::auth::AccessRole::parse(&role);
+        match grouped.last_mut() {
+            Some((person, roles)) if person.id == id => roles.extend(role),
+            _ => grouped.push((
+                CaseAssignee {
+                    id,
+                    display_name,
+                    email,
+                },
+                role.into_iter().collect(),
+            )),
+        }
+    }
+    Ok(grouped
+        .into_iter()
+        .filter(|(_, roles)| can_hold_case(roles))
+        .map(|(person, _)| person)
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1336,5 +1393,114 @@ mod tests {
         );
         assert_eq!(list_cases(&store, &owner, None).await.unwrap().len(), 2);
         let _ = open;
+    }
+
+    #[tokio::test]
+    async fn parties_list_follows_case_visibility_and_is_audited() {
+        let (store, owner) = setup().await;
+        let w = worker(&store, &owner).await;
+        let inv = actor_with(&store, &owner, &[AccessRole::Investigator]).await;
+        let manager = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        let case = create_case(&store, &owner, new_case(None, vec![inv.user_id]))
+            .await
+            .unwrap();
+        add_party(
+            &store,
+            &owner,
+            case.id,
+            NewCaseParty {
+                worker_id: None,
+                name: Some("Jordan Vendor".into()),
+                role: PartyRole::Witness,
+            },
+        )
+        .await
+        .unwrap();
+        add_party(
+            &store,
+            &owner,
+            case.id,
+            NewCaseParty {
+                worker_id: Some(w),
+                name: None,
+                role: PartyRole::Subject,
+            },
+        )
+        .await
+        .unwrap();
+
+        let parties = list_parties(&store, &owner, case.id).await.unwrap();
+        assert_eq!(parties.len(), 2);
+        assert!(
+            parties
+                .iter()
+                .any(|p| p.name.as_deref() == Some("Jordan Vendor"))
+        );
+        assert!(parties.iter().any(|p| p.worker_id == Some(w)));
+        assert_eq!(list_parties(&store, &inv, case.id).await.unwrap().len(), 2);
+
+        denied(list_parties(&store, &manager, case.id).await);
+        let agent = Actor {
+            actor_type: ActorType::Agent,
+            ..owner.clone()
+        };
+        denied(list_parties(&store, &agent, case.id).await);
+        let stranger = actor_with(&store, &owner, &[AccessRole::Investigator]).await;
+        not_found(list_parties(&store, &stranger, case.id).await);
+        let other_org = Actor {
+            organization_id: new_id(),
+            ..owner.clone()
+        };
+        not_found(list_parties(&store, &other_org, case.id).await);
+        not_found(list_parties(&store, &owner, Uuid::nil()).await);
+
+        let actions = audit_actions(&store, &owner, case.id).await;
+        assert!(actions.iter().any(|a| a == "view"), "{actions:?}");
+    }
+
+    #[tokio::test]
+    async fn assignees_are_active_users_who_can_hold_cases() {
+        let (store, owner) = setup().await;
+        let hr = actor_with(&store, &owner, &[AccessRole::HrAdmin]).await;
+        let inv = actor_with(&store, &owner, &[AccessRole::Investigator]).await;
+        let manager = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        let employee = actor_with(&store, &owner, &[AccessRole::Employee]).await;
+        let inactive = actor_with(&store, &owner, &[AccessRole::Investigator]).await;
+        sqlx::query("UPDATE users SET active = 0 WHERE id = ?")
+            .bind(inactive.user_id)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+
+        let people = list_assignees(&store, &inv).await.unwrap();
+        let ids: Vec<Uuid> = people.iter().map(|p| p.id).collect();
+        assert!(ids.contains(&owner.user_id));
+        assert!(ids.contains(&hr.user_id));
+        assert!(ids.contains(&inv.user_id));
+        assert!(!ids.contains(&manager.user_id));
+        assert!(!ids.contains(&employee.user_id));
+        assert!(!ids.contains(&inactive.user_id));
+        let mut unique = ids.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len(), "each person appears once");
+        let names: Vec<&str> = people.iter().map(|p| p.display_name.as_str()).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted, "ordered by display name");
+        let me = people.iter().find(|p| p.id == inv.user_id).unwrap();
+        assert!(me.email.ends_with("@test.dev"));
+
+        denied(list_assignees(&store, &manager).await);
+        let agent = Actor {
+            actor_type: ActorType::Agent,
+            ..owner.clone()
+        };
+        denied(list_assignees(&store, &agent).await);
+        let other_org = Actor {
+            organization_id: new_id(),
+            ..owner.clone()
+        };
+        assert!(list_assignees(&store, &other_org).await.unwrap().is_empty());
     }
 }

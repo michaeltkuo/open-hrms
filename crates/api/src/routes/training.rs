@@ -33,6 +33,7 @@ pub fn routes() -> Router<AppState> {
         .route("/workers/{id}/training-standing", get(worker_standing))
         .route("/training/expiring", get(expiring))
         .route("/me/training", get(my_training))
+        .route("/me/training-items", get(my_training_items))
 }
 
 fn today() -> NaiveDate {
@@ -150,6 +151,13 @@ async fn expiring(
 
 async fn my_training(State(s): State<AppState>, Auth(a): Auth) -> Out<TrainingSummary> {
     Ok(axum::Json(store::my_training(&s.store, &a, today()).await?))
+}
+
+async fn my_training_items(
+    State(s): State<AppState>,
+    Auth(a): Auth,
+) -> Out<Vec<store::TrainingItemChoice>> {
+    Ok(axum::Json(store::my_training_items(&s.store, &a).await?))
 }
 
 #[cfg(test)]

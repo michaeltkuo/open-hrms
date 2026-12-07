@@ -803,6 +803,36 @@ pub async fn my_training(
     })
 }
 
+/// A training item as a worker picks it when uploading a certificate (`GET /me/training-items`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TrainingItemChoice {
+    pub id: Uuid,
+    pub name: String,
+    pub kind: ItemKind,
+}
+
+/// The active training items the signed-in worker may pick from. No permission beyond having a
+/// worker record: the catalog is not sensitive, and a worker needs it to upload a certificate.
+/// Forbidden for an actor without a linked worker record.
+pub async fn my_training_items(store: &Store, actor: &Actor) -> Result<Vec<TrainingItemChoice>> {
+    if actor.worker_id.is_none() {
+        return Err(Error::Forbidden(
+            "only a worker has training records".into(),
+        ));
+    }
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    Ok(all_items(&mut conn, actor.organization_id)
+        .await?
+        .into_iter()
+        .filter(|item| item.active)
+        .map(|item| TrainingItemChoice {
+            id: item.id,
+            name: item.name,
+            kind: item.kind,
+        })
+        .collect())
+}
+
 /// Current completions that expire on or before `today + within_days` (expired ones included, so
 /// they stay listed until renewed). A renewal replaces the completion it renews. `TrainingRead`.
 pub async fn expiring(
@@ -1504,6 +1534,62 @@ mod tests {
         assert!(summary.standing.is_empty());
         assert!(summary.records.is_empty());
         assert!(summary.assignments.is_empty());
+    }
+
+    #[tokio::test]
+    async fn my_training_items_are_active_items_for_a_linked_worker() {
+        let (store, owner) = setup().await;
+        let active = new_item(&store, &owner, None, vec![]).await;
+        let retired = create_item(
+            &store,
+            &owner,
+            NewTrainingItem {
+                name: "Old safety course".into(),
+                kind: ItemKind::Training,
+                description: None,
+                valid_for_days: None,
+                required_for_role_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        update_item(
+            &store,
+            &owner,
+            retired.id,
+            UpdateTrainingItem {
+                active: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let w = worker(&store, &owner, None).await;
+        let me = worker_actor(&store, &owner, w).await;
+        let choices = my_training_items(&store, &me).await.unwrap();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].id, active.id);
+        assert_eq!(choices[0].name, "Forklift");
+        assert_eq!(choices[0].kind, ItemKind::Certification);
+
+        // A person without a worker record is refused, even with training permissions.
+        assert!(matches!(
+            my_training_items(&store, &owner).await,
+            Err(Error::Forbidden(_))
+        ));
+
+        // Items of another organization are never offered.
+        let other_org = Actor {
+            organization_id: new_id(),
+            ..me.clone()
+        };
+        assert!(
+            my_training_items(&store, &other_org)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

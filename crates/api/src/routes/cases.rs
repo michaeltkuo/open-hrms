@@ -3,7 +3,7 @@
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::get;
 use hrms_core::cases::*;
 use hrms_store::cases as store;
 use serde::Deserialize;
@@ -19,8 +19,10 @@ type Created<T> = ApiResult<(StatusCode, axum::Json<T>)>;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/cases", get(list_cases).post(create_case))
+        // Static segment: axum matches `/cases/assignees` here before `/cases/{id}`.
+        .route("/cases/assignees", get(list_assignees))
         .route("/cases/{id}", get(get_case).patch(update_case))
-        .route("/cases/{id}/parties", post(add_party))
+        .route("/cases/{id}/parties", get(list_parties).post(add_party))
         .route("/cases/{id}/entries", get(list_entries).post(add_entry))
         .route("/me/cases", get(my_cases).post(self_intake))
 }
@@ -73,6 +75,21 @@ async fn add_party(
         StatusCode::CREATED,
         axum::Json(store::add_party(&s.store, &a, id, i).await?),
     ))
+}
+
+async fn list_assignees(
+    State(s): State<AppState>,
+    Auth(a): Auth,
+) -> Out<Vec<hrms_store::cases::CaseAssignee>> {
+    Ok(axum::Json(store::list_assignees(&s.store, &a).await?))
+}
+
+async fn list_parties(
+    State(s): State<AppState>,
+    Auth(a): Auth,
+    Path(id): Path<Uuid>,
+) -> Out<Vec<CaseParty>> {
+    Ok(axum::Json(store::list_parties(&s.store, &a, id).await?))
 }
 
 async fn list_entries(
@@ -348,6 +365,60 @@ mod tests {
                 Some(json!({ "case_type": "other", "title": "t", "summary": "s" })),
             )
             .await;
+        assert_eq!(s, 403);
+    }
+
+    #[tokio::test]
+    async fn people_page_reads_over_http() {
+        let app = TestApp::new().await;
+        let w = worker(&app).await;
+        let reporter = person(&app, &["employee"], Some(&w)).await;
+        let id = open_case(&app, vec![]).await;
+
+        // Parties: listed after one is added; employees are refused the case.
+        let (s, p) = app
+            .post(
+                &format!("/api/v1/cases/{id}/parties"),
+                json!({ "name": "Jordan Vendor", "role": "witness" }),
+            )
+            .await;
+        assert_eq!(s, 201, "{p}");
+        let (s, parties) = app.get(&format!("/api/v1/cases/{id}/parties")).await;
+        assert_eq!(s, 200, "{parties}");
+        assert_eq!(parties.as_array().unwrap().len(), 1);
+        assert_eq!(parties[0]["name"], "Jordan Vendor");
+        assert_eq!(parties[0]["role"], "witness");
+        let (s, _) = app
+            .get_as(&format!("/api/v1/cases/{id}/parties"), &reporter)
+            .await;
+        assert_eq!(s, 403);
+
+        // Assignees: a static route, not parsed as a case id. The owner holds case access.
+        let (s, people) = app.get("/api/v1/cases/assignees").await;
+        assert_eq!(s, 200, "{people}");
+        let people = people.as_array().unwrap();
+        assert!(!people.is_empty());
+        assert!(people.iter().all(|p| {
+            p["id"].is_string() && p["display_name"].is_string() && p["email"].is_string()
+        }));
+        let (s, _) = app.get_as("/api/v1/cases/assignees", &reporter).await;
+        assert_eq!(s, 403);
+
+        // Training items: any linked worker may list the active ones; without a worker it is 403.
+        let (s, item) = app
+            .post(
+                "/api/v1/training-items",
+                json!({ "name": "Forklift", "kind": "certification" }),
+            )
+            .await;
+        assert_eq!(s, 201, "{item}");
+        let (s, items) = app.get_as("/api/v1/me/training-items", &reporter).await;
+        assert_eq!(s, 200, "{items}");
+        assert_eq!(
+            items,
+            json!([{ "id": item["id"], "name": "Forklift", "kind": "certification" }])
+        );
+        let (s, _) = app.get("/api/v1/me/training-items").await;
         assert_eq!(s, 403);
     }
 }
