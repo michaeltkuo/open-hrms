@@ -48,8 +48,18 @@ Calls that the API refuses come back as tool errors with the reason.
 | Time (v0.3) | `list_time_entries`, `create_time_entry` (missed punches only; a reason is required) |
 | Timesheets (v0.3) | `list_timesheets`, `approve_timesheet` |
 | Work logs (v0.3) | `list_work_logs`, `approve_work_log` |
+| Rules and notifications (v0.2) | `get_minimum_wage`, `get_onboarding_requirements`, `list_notifications` |
+| Pay agreements (v0.2) | `list_agreements`, `create_agreement` (returns warnings; they never block saving), `check_pay_terms` |
+| Offers and templates (v0.2) | `list_templates`, `list_offers`, `get_offer`, `create_offer`, `update_offer`, `send_offer` |
+| Onboarding and policies (v0.2) | `list_onboarding`, `get_onboarding`, `add_onboarding_task`, `list_policies`, `create_policy`, `list_documents` (metadata only) |
+| Pending actions and personnel (v0.2) | `list_pending_actions`, `request_personnel_action`, `list_personnel_actions`, `approve_personnel_action` |
 
-Not exposed: clocking in or out for someone else, voiding time entries, and webhooks.
+An agent's `send_offer` and `approve_personnel_action` do not take effect at once. The
+API queues them as a pending action (status `pending`) for a person to approve, and the
+tool returns that pending action.
+
+Not exposed: clocking in or out for someone else, voiding time entries, webhooks, worker
+imports, document content, users, tokens, invites, and approving pending actions.
 `list_pay_periods` needs a pay schedule id, and no tool lists pay schedules yet.
 
 Logs go to stderr. Stdout carries only protocol messages.

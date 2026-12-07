@@ -60,6 +60,56 @@ const FILL_METHOD: &[&str] = &["assign", "claim", "request"];
 const REQUEST_STATUS: &[&str] = &["pending", "approved", "declined", "withdrawn"];
 const TIMESHEET_STATUS: &[&str] = &["draft", "submitted", "approved", "locked"];
 const WORK_LOG_STATUS: &[&str] = &["submitted", "approved", "rejected", "paid"];
+const AGREEMENT_PAY_BASIS: &[&str] = &[
+    "hourly",
+    "per_event",
+    "per_shift",
+    "daily",
+    "salary",
+    "project_fee",
+    "per_unit",
+    "commission",
+];
+const COMMISSION_BASE: &[&str] = &["booked", "collected"];
+const TEMPLATE_KIND: &[&str] = &["offer_letter", "contractor_agreement"];
+const OFFER_STATUS: &[&str] = &["draft", "sent", "accepted", "declined", "expired", "void"];
+const PENDING_STATUS: &[&str] = &["pending", "approved", "rejected", "failed"];
+const DOCUMENT_CATEGORY: &[&str] = &[
+    "offer_letter",
+    "contractor_agreement",
+    "tax_form",
+    "i9",
+    "identity",
+    "certificate_of_insurance",
+    "business_license",
+    "policy",
+    "medical",
+    "certification",
+    "other",
+];
+const ACTION_TYPE: &[&str] = &[
+    "hire",
+    "rehire",
+    "pay_change",
+    "role_change",
+    "promotion",
+    "transfer",
+    "manager_change",
+    "type_change",
+    "leave_start",
+    "leave_return",
+    "termination",
+    "profile_change",
+];
+const ACTION_STATUS: &[&str] = &[
+    "pending",
+    "approved",
+    "rejected",
+    "applied",
+    "cancelled",
+    "failed",
+];
+const ASSIGNEE: &[&str] = &["worker", "employer"];
 
 /// Every tool, in the order `tools/list` returns them.
 pub fn tools() -> Vec<ToolDef> {
@@ -608,6 +658,327 @@ pub fn tools() -> Vec<ToolDef> {
             },
             call: Route::Post("/work-logs/{id}/approve"),
         },
+        ToolDef {
+            name: "get_minimum_wage",
+            description: "Look up the minimum wage in force for a US state on a date (default today). Returns the minimum in cents, the tipped minimum in cents and the date the rule took effect.",
+            schema: || {
+                object(
+                    json!({
+                        "state": text("Two-letter US state code, for example FL."),
+                        "date": date("Date to check, YYYY-MM-DD. Defaults to today."),
+                    }),
+                    &["state"],
+                )
+            },
+            call: Route::Get("/rules/minimum-wage"),
+        },
+        ToolDef {
+            name: "get_onboarding_requirements",
+            description: "List the onboarding requirements that apply to a new hire, for a worker type in a state, given the employer's headcount.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_type": choice(WORKER_TYPE, "employee or contractor."),
+                        "state": text("Two-letter US state code, for example GA."),
+                        "employee_count": integer("Number of employees the employer has, 0 or more."),
+                    }),
+                    &["worker_type", "state", "employee_count"],
+                )
+            },
+            call: Route::Get("/rules/onboarding"),
+        },
+        ToolDef {
+            name: "list_notifications",
+            description: "List your own in-app notifications. Set unread to true to see only the unread ones.",
+            schema: || {
+                object(
+                    json!({ "unread": boolean("true returns only unread notifications. Defaults to false.") }),
+                    &[],
+                )
+            },
+            call: Route::Get("/notifications"),
+        },
+        ToolDef {
+            name: "list_agreements",
+            description: "List a worker's pay agreement versions. Each version is one set of pay terms with its effective date.",
+            schema: || {
+                object(
+                    json!({ "worker_id": uuid("Id of the worker.") }),
+                    &["worker_id"],
+                )
+            },
+            call: Route::Get("/workers/{worker_id}/agreements"),
+        },
+        ToolDef {
+            name: "create_agreement",
+            description: "Save a new pay agreement version for a worker. Earlier versions are never changed. Returns the saved agreement and warnings: terms that may breach wage law or a classification rule. Warnings never block saving, so tell the user about any that come back.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Id of the worker the agreement is for."),
+                        "effective_date": date("Date the terms take effect, YYYY-MM-DD."),
+                        "lines": pay_lines("Pay lines: one per basis, optionally per job role. At least one line."),
+                        "notes": text("Free-form notes about this version."),
+                    }),
+                    &["worker_id", "effective_date", "lines"],
+                )
+            },
+            call: Route::Post("/workers/{worker_id}/agreements"),
+        },
+        ToolDef {
+            name: "check_pay_terms",
+            description: "Check pay terms for a worker type, state and date without saving them. Returns errors (fields to fix) and warnings (terms that may breach wage law or a classification rule; they never block saving).",
+            schema: || {
+                object(
+                    json!({
+                        "worker_type": choice(WORKER_TYPE, "employee or contractor."),
+                        "flsa_status": choice(FLSA_STATUS, "Employees only: non_exempt or exempt."),
+                        "state": text("Two-letter US state code where the work happens."),
+                        "date": date("Date the terms would take effect, YYYY-MM-DD."),
+                        "lines": pay_lines("Pay lines to check."),
+                    }),
+                    &["worker_type", "state", "date", "lines"],
+                )
+            },
+            call: Route::Post("/agreements/check"),
+        },
+        ToolDef {
+            name: "list_templates",
+            description: "List document templates for offer letters and contractor agreements. Filter by kind: offer_letter or contractor_agreement.",
+            schema: || {
+                object(
+                    json!({ "kind": choice(TEMPLATE_KIND, "Only templates of this kind.") }),
+                    &[],
+                )
+            },
+            call: Route::Get("/templates"),
+        },
+        ToolDef {
+            name: "list_offers",
+            description: "List offers, optionally filtered by status: draft, sent, accepted, declined, expired or void.",
+            schema: || {
+                object(
+                    json!({ "status": choice(OFFER_STATUS, "Only offers with this status.") }),
+                    &[],
+                )
+            },
+            call: Route::Get("/offers"),
+        },
+        ToolDef {
+            name: "get_offer",
+            description: "Get one offer by id: the candidate, pay terms, template and dates.",
+            schema: || object(json!({ "id": uuid("Id of the offer.") }), &["id"]),
+            call: Route::Get("/offers/{id}"),
+        },
+        ToolDef {
+            name: "create_offer",
+            description: "Create an offer for a candidate as a draft. Send it later with send_offer. The template must match the worker type: a contractor needs a contractor_agreement template, an employee an offer_letter template (see list_templates).",
+            schema: || {
+                object(
+                    json!({
+                        "candidate_first_name": text("Candidate's first name."),
+                        "candidate_last_name": text("Candidate's last name."),
+                        "candidate_email": text("Candidate's email address."),
+                        "worker_type": choice(WORKER_TYPE, "employee or contractor."),
+                        "flsa_status": choice(FLSA_STATUS, "Employees only: non_exempt or exempt."),
+                        "contractor_entity": choice(CONTRACTOR_ENTITY, "Contractors only: individual or business."),
+                        "business_name": text("Contractor's business name, for business contractors only."),
+                        "legal_employer_id": uuid("Id of the legal employer that will employ or engage the worker."),
+                        "home_location_id": uuid("Id of the worker's home work location."),
+                        "department_id": uuid("Id of the department."),
+                        "manager_id": uuid("Id of the worker's manager."),
+                        "template_id": uuid("Id of the offer letter or contractor agreement template to use."),
+                        "role_ids": uuid_list("Ids of the job roles offered."),
+                        "pay_lines": pay_lines("Pay lines of the offer."),
+                        "start_date": date("Proposed start date, YYYY-MM-DD."),
+                        "expires_on": date("Date the offer expires, YYYY-MM-DD."),
+                        "custom_clauses": text("Extra clauses to add to the letter. Optional."),
+                    }),
+                    &[
+                        "candidate_first_name",
+                        "candidate_last_name",
+                        "candidate_email",
+                        "worker_type",
+                        "legal_employer_id",
+                        "template_id",
+                        "start_date",
+                        "expires_on",
+                    ],
+                )
+            },
+            call: Route::Post("/offers"),
+        },
+        ToolDef {
+            name: "update_offer",
+            description: "Update a draft offer by id. Send only the fields to change. Only drafts can be changed. Send null for flsa_status, contractor_entity, business_name, home_location_id, department_id, manager_id or custom_clauses to clear them.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the draft offer to update."),
+                        "candidate_first_name": text("New candidate first name."),
+                        "candidate_last_name": text("New candidate last name."),
+                        "candidate_email": text("New candidate email address."),
+                        "worker_type": choice(WORKER_TYPE, "New worker type."),
+                        "flsa_status": choice(FLSA_STATUS, "New FLSA status, or null to clear it."),
+                        "contractor_entity": choice(CONTRACTOR_ENTITY, "New contractor entity, or null to clear it."),
+                        "business_name": text("New business name, or null to clear it."),
+                        "legal_employer_id": uuid("New legal employer id."),
+                        "home_location_id": uuid("New home location id, or null to clear it."),
+                        "department_id": uuid("New department id, or null to clear it."),
+                        "manager_id": uuid("New manager id, or null to clear it."),
+                        "template_id": uuid("New template id."),
+                        "role_ids": uuid_list("New job role ids."),
+                        "pay_lines": pay_lines("Replacement pay lines."),
+                        "start_date": date("New proposed start date, YYYY-MM-DD."),
+                        "expires_on": date("New expiry date, YYYY-MM-DD."),
+                        "custom_clauses": text("New extra clauses, or null to clear them."),
+                    }),
+                    &["id"],
+                )
+            },
+            call: Route::Patch("/offers/{id}"),
+        },
+        ToolDef {
+            name: "send_offer",
+            description: "Send a draft offer to the candidate. An agent's send waits for a person to approve it; the result is a pending action.",
+            schema: || {
+                object(
+                    json!({ "id": uuid("Id of the draft offer to send.") }),
+                    &["id"],
+                )
+            },
+            call: Route::Post("/offers/{id}/send"),
+        },
+        ToolDef {
+            name: "list_onboarding",
+            description: "List open onboarding checklists, one per worker who is starting.",
+            schema: || object(json!({}), &[]),
+            call: Route::Get("/onboarding"),
+        },
+        ToolDef {
+            name: "get_onboarding",
+            description: "Get a worker's onboarding checklist by worker id. Its id is the checklist_id used by add_onboarding_task.",
+            schema: || {
+                object(
+                    json!({ "worker_id": uuid("Id of the worker.") }),
+                    &["worker_id"],
+                )
+            },
+            call: Route::Get("/workers/{worker_id}/onboarding"),
+        },
+        ToolDef {
+            name: "add_onboarding_task",
+            description: "Add a task to an onboarding checklist. checklist_id is the checklist's id, from get_onboarding.",
+            schema: || {
+                object(
+                    json!({
+                        "checklist_id": uuid("Id of the onboarding checklist."),
+                        "title": text("What must be done, up to 200 characters."),
+                        "assignee": choice(ASSIGNEE, "worker for the new hire to do, employer for the company to do."),
+                        "due_date": date("Date the task is due, YYYY-MM-DD. Optional."),
+                        "required": boolean("Whether the task must be done. Defaults to true."),
+                    }),
+                    &["checklist_id", "title", "assignee"],
+                )
+            },
+            call: Route::Post("/onboarding/{checklist_id}/tasks"),
+        },
+        ToolDef {
+            name: "list_policies",
+            description: "List company policies with their draft and published text.",
+            schema: || object(json!({}), &[]),
+            call: Route::Get("/policies"),
+        },
+        ToolDef {
+            name: "create_policy",
+            description: "Create a policy. It starts as a draft and workers cannot see it until it is published.",
+            schema: || {
+                object(
+                    json!({
+                        "title": text("Policy title."),
+                        "body": text("Policy text."),
+                        "worker_types": choice_list(WORKER_TYPE, "Worker types the policy applies to."),
+                        "required_at_onboarding": boolean("Whether workers must accept it during onboarding. Defaults to false."),
+                        "requires_signature": boolean("Whether workers must sign it with their legal name. Defaults to false."),
+                    }),
+                    &["title", "body", "worker_types"],
+                )
+            },
+            call: Route::Post("/policies"),
+        },
+        ToolDef {
+            name: "list_documents",
+            description: "List document records (metadata only: name, category, dates) for a worker or a category. File content cannot be read through these tools.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Only documents of this worker."),
+                        "category": choice(DOCUMENT_CATEGORY, "Only documents in this category."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/documents"),
+        },
+        ToolDef {
+            name: "list_pending_actions",
+            description: "List pending actions: changes that a person must approve before they happen, such as sending an offer. Filter by status, for example pending.",
+            schema: || {
+                object(
+                    json!({ "status": choice(PENDING_STATUS, "Only pending actions with this status.") }),
+                    &[],
+                )
+            },
+            call: Route::Get("/pending-actions"),
+        },
+        ToolDef {
+            name: "request_personnel_action",
+            description: "Request a personnel action for a worker, such as a hire, pay change, role change or termination. reason_code is required. change holds the employment fields the action sets; which fields apply depends on action_type.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Id of the worker the action is for."),
+                        "action_type": choice(ACTION_TYPE, "What kind of change this is."),
+                        "effective_date": date("Date the change takes effect, YYYY-MM-DD."),
+                        "reason_code": text("Short code for why the change is made, for example new_hire or merit."),
+                        "notes": text("Free-form notes. Optional."),
+                        "change": employment_change(),
+                    }),
+                    &["worker_id", "action_type", "effective_date", "reason_code"],
+                )
+            },
+            call: Route::Post("/personnel-actions"),
+        },
+        ToolDef {
+            name: "list_personnel_actions",
+            description: "List personnel actions, newest effective date first. Filter by worker or by status, for example pending.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Only actions for this worker."),
+                        "status": choice(ACTION_STATUS, "Only actions with this status."),
+                        "limit": integer("Maximum number of actions to return, 1 to 1000. Defaults to 1000."),
+                        "offset": integer("Number of actions to skip, for paging. Defaults to 0."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/personnel-actions"),
+        },
+        ToolDef {
+            name: "approve_personnel_action",
+            description: "Approve a personnel action by id. An agent's approval waits for a person to approve it; the result is a pending action.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the personnel action to approve."),
+                        "decision_note": text("Optional note for the record."),
+                    }),
+                    &["id"],
+                )
+            },
+            call: Route::Post("/personnel-actions/{id}/approve"),
+        },
     ]
 }
 
@@ -673,6 +1044,59 @@ fn boolean(description: &str) -> Value {
 
 fn choice(values: &[&str], description: &str) -> Value {
     json!({ "type": "string", "enum": values, "description": description })
+}
+
+/// An array where each item is one of `values`.
+fn choice_list(values: &[&str], description: &str) -> Value {
+    json!({
+        "type": "array",
+        "description": description,
+        "items": { "type": "string", "enum": values },
+    })
+}
+
+/// Pay lines of an agreement, offer or pay check. Fields that do not apply to the basis are omitted.
+fn pay_lines(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "description": description,
+        "items": {
+            "type": "object",
+            "properties": {
+                "role_id": uuid("Job role this line pays. Omit for the default line for every other role."),
+                "basis": choice(AGREEMENT_PAY_BASIS, "How the line is paid."),
+                "amount": integer("Amount in cents, for example 2500 for $25.00."),
+                "unit_label": text("per_unit only: the unit counted, for example photo."),
+                "commission_bps": integer("commission only: rate in basis points, 1000 = 10.00%."),
+                "commission_base": choice(COMMISSION_BASE, "commission only: booked or collected money."),
+                "draw": integer("commission only: advance against commission, in cents."),
+                "overtime_eligible": boolean("Whether overtime applies. Defaults to false."),
+                "description": text("Free-form description of the line."),
+            },
+            "required": ["basis", "amount"],
+        },
+    })
+}
+
+/// The employment fields a personnel action sets. Which ones apply depends on the action type.
+fn employment_change() -> Value {
+    json!({
+        "type": "object",
+        "description": "Employment fields the action sets. Only the fields its action_type allows are accepted.",
+        "properties": {
+            "worker_type": choice(WORKER_TYPE, "New worker type."),
+            "status": choice(WORKER_STATUS, "New status, for example active for a hire."),
+            "legal_employer_id": uuid("New legal employer id."),
+            "home_location_id": uuid("New home location id, or null to clear it."),
+            "department_id": uuid("New department id, or null to clear it."),
+            "manager_id": uuid("New manager id, or null to clear it."),
+            "flsa_status": choice(FLSA_STATUS, "New FLSA status, or null to clear it."),
+            "contractor_entity": choice(CONTRACTOR_ENTITY, "New contractor entity, or null to clear it."),
+            "business_name": text("New business name, or null to clear it."),
+            "start_date": date("New start date, YYYY-MM-DD, or null to clear it."),
+            "end_date": date("New end date, YYYY-MM-DD, or null to clear it."),
+        },
+    })
 }
 
 fn address(description: &str) -> Value {
