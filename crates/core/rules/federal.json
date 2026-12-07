@@ -9,5 +9,9 @@
   "withholding_form": "W-4",
   "separation_notice": null,
   "retention_years": {"payroll": 3, "time_cards": 2, "i9_after_hire": 3, "i9_after_end": 1, "personnel_file": 3},
+  "nec_1099_threshold": [
+    {"tax_year": 2025, "cents": 60000, "source": "26 U.S.C. 6041A (pre-2026)"},
+    {"tax_year": 2026, "cents": 200000, "source": "One Big Beautiful Bill Act §70433; indexed after 2026"}
+  ],
   "verify": []
 }

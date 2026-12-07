@@ -83,9 +83,21 @@ pub struct Jurisdiction {
     pub withholding_form: Option<String>,
     pub separation_notice: Option<SeparationNotice>,
     pub retention_years: Option<RetentionYears>,
+    /// Form 1099-NEC reporting threshold by tax year (federal only). Empty when the table has none.
+    #[serde(default)]
+    pub nec_1099_threshold: Vec<Nec1099Threshold>,
     /// Values that still need checking against the agency before release.
     #[serde(default)]
     pub verify: Vec<String>,
+}
+
+/// The 1099-NEC reporting threshold from a tax year on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Nec1099Threshold {
+    pub tax_year: i32,
+    pub cents: Cents,
+    pub source: String,
 }
 
 static FEDERAL: LazyLock<Jurisdiction> =
@@ -181,6 +193,19 @@ pub fn withholding_form(state: &str) -> Option<&'static str> {
 /// Holidays are ignored in v0.2.
 pub fn i9_section2_due(first_day: NaiveDate) -> NaiveDate {
     add_business_days(first_day, 3)
+}
+
+/// The Form 1099-NEC reporting threshold for a tax year: the entry with the latest `tax_year` at or before
+/// `tax_year`. Years before the table use its earliest entry; years after it use the latest known value
+/// (the table says the threshold is indexed after 2026, so later years need a new entry).
+pub fn nec_1099_threshold(tax_year: i32) -> Cents {
+    let table = &FEDERAL.nec_1099_threshold;
+    table
+        .iter()
+        .filter(|t| t.tax_year <= tax_year)
+        .max_by_key(|t| t.tax_year)
+        .or_else(|| table.iter().min_by_key(|t| t.tax_year))
+        .map_or(Cents(60000), |t| t.cents)
 }
 
 /// Adds `n` business days (Mon–Fri) to `d`. Weekends are skipped; holidays are not.
