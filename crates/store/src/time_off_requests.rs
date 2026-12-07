@@ -25,6 +25,7 @@ use crate::Store;
 use crate::audit;
 use crate::db::{Tx, db_err, now};
 use crate::notifications::notify;
+use crate::scopes;
 use crate::time_off;
 use crate::webhooks;
 
@@ -333,6 +334,7 @@ pub async fn create_time_off_request(
     let worker = load_worker(&mut tx, org, input.worker_id)
         .await
         .map_err(|_| field("worker_id", "does not exist"))?;
+    scopes::require_in_scope(&mut tx, actor, input.worker_id).await?;
     let ty = load_type(&mut tx, org, input.type_id)
         .await
         .map_err(|_| field("type_id", "does not exist"))?;
@@ -427,6 +429,7 @@ pub async fn get_time_off_request(
     if !can_read(actor, &req) {
         return Err(Error::Forbidden(Permission::TimeOffApprove.as_str().into()));
     }
+    scopes::require_in_scope(&mut conn, actor, req.worker_id).await?;
     Ok(req)
 }
 
@@ -445,19 +448,25 @@ pub async fn list_time_off_requests(
         }
     }
     let mut conn = store.pool.acquire().await.map_err(db_err)?;
-    let rows = sqlx::query_as::<_, RequestRow>(sqlx::AssertSqlSafe(format!(
+    if let Some(w) = worker_id {
+        scopes::require_in_scope(&mut conn, actor, w).await?;
+    }
+    let scope = scopes::with_self(scopes::worker_scope(&mut conn, actor).await?, actor);
+    let (scope_sql, scope_ids) = scopes::scope_clause("worker_id", &scope);
+    let mut query = sqlx::query_as::<_, RequestRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM time_off_requests
-         WHERE organization_id = ? AND (? IS NULL OR worker_id = ?) AND (? IS NULL OR status = ?)
+         WHERE organization_id = ? AND (? IS NULL OR worker_id = ?) AND (? IS NULL OR status = ?){scope_sql}
          ORDER BY start_date DESC, created_at DESC"
     )))
     .bind(actor.organization_id)
     .bind(worker_id)
     .bind(worker_id)
     .bind(status.map(|s| s.as_str()))
-    .bind(status.map(|s| s.as_str()))
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(db_err)?;
+    .bind(status.map(|s| s.as_str()));
+    for id in &scope_ids {
+        query = query.bind(*id);
+    }
+    let rows = query.fetch_all(&mut *conn).await.map_err(db_err)?;
     rows.into_iter().map(request_from_row).collect()
 }
 
@@ -480,6 +489,7 @@ pub async fn approve_time_off_request(
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
     let mut req = load_request(&mut tx, org, id).await?;
+    scopes::require_in_scope(&mut tx, actor, req.worker_id).await?;
     if req.status != RequestStatus::Pending {
         return Err(Error::Conflict(format!(
             "request is {}, not pending",
@@ -583,6 +593,7 @@ pub async fn deny_time_off_request(
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
     let mut req = load_request(&mut tx, org, id).await?;
+    scopes::require_in_scope(&mut tx, actor, req.worker_id).await?;
     if req.status != RequestStatus::Pending {
         return Err(Error::Conflict(format!(
             "request is {}, not pending",
@@ -626,6 +637,7 @@ pub async fn cancel_time_off_request(
     if !approver && !actor.is_self(req.worker_id) {
         return Err(Error::Forbidden(Permission::TimeOffApprove.as_str().into()));
     }
+    scopes::require_in_scope(&mut tx, actor, req.worker_id).await?;
     match req.status {
         RequestStatus::Pending => {}
         RequestStatus::Approved if approver => {}

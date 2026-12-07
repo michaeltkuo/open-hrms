@@ -17,6 +17,7 @@ use crate::Store;
 use crate::audit;
 use crate::db::{Tx, db_err, now};
 use crate::notifications::notify;
+use crate::scopes;
 use crate::webhooks::emit;
 
 const ITEM: &str = "training_item";
@@ -45,6 +46,12 @@ fn require_read_or_self(actor: &Actor, worker_id: Uuid) -> Result<()> {
         return Ok(());
     }
     actor.require(Permission::TrainingRead)
+}
+
+/// Scope check for one worker's training (PLT-2). Self and unscoped actors always pass.
+async fn ensure_in_scope(store: &Store, actor: &Actor, worker_id: Uuid) -> Result<()> {
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    scopes::require_in_scope(&mut conn, actor, worker_id).await
 }
 
 /// Removes repeats, keeping the first occurrence of each id.
@@ -529,6 +536,7 @@ pub async fn assign(store: &Store, actor: &Actor, input: NewAssignment) -> Resul
     if !worker_exists(&mut tx, org, input.worker_id).await? {
         return Err(invalid("worker_id", "does not exist"));
     }
+    scopes::require_in_scope(&mut tx, actor, input.worker_id).await?;
     let a = Assignment {
         id: new_id(),
         organization_id: org,
@@ -590,22 +598,31 @@ pub async fn list_assignments(
         Some(w) if is_self(actor, w) => {}
         _ => actor.require(Permission::TrainingRead)?,
     }
+    let scope = {
+        let mut conn = store.pool.acquire().await.map_err(db_err)?;
+        if let Some(w) = worker_id {
+            scopes::require_in_scope(&mut conn, actor, w).await?;
+        }
+        scopes::with_self(scopes::worker_scope(&mut conn, actor).await?, actor)
+    };
+    let (scope_sql, scope_ids) = scopes::scope_clause("worker_id", &scope);
     let status = status.map(|s| s.as_str());
-    let rows = sqlx::query_as::<_, AssignmentRow>(sqlx::AssertSqlSafe(format!(
+    let mut query = sqlx::query_as::<_, AssignmentRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {ASSIGNMENT_COLS} FROM training_assignments
          WHERE organization_id = ?
            AND (? IS NULL OR worker_id = ?)
-           AND (? IS NULL OR status = ?)
+           AND (? IS NULL OR status = ?){scope_sql}
          ORDER BY due_on, id"
     )))
     .bind(actor.organization_id)
     .bind(worker_id)
     .bind(worker_id)
     .bind(status)
-    .bind(status)
-    .fetch_all(&store.pool)
-    .await
-    .map_err(db_err)?;
+    .bind(status);
+    for id in &scope_ids {
+        query = query.bind(*id);
+    }
+    let rows = query.fetch_all(&store.pool).await.map_err(db_err)?;
     rows.into_iter().map(to_assignment).collect()
 }
 
@@ -636,6 +653,7 @@ pub async fn record_completion(
     if !worker_exists(&mut tx, org, worker_id).await? {
         return Err(Error::NotFound("worker"));
     }
+    scopes::require_in_scope(&mut tx, actor, worker_id).await?;
     let item = find_item(&mut tx, org, input.item_id)
         .await?
         .ok_or_else(|| invalid("item_id", "does not exist"))?;
@@ -705,6 +723,7 @@ pub async fn record_completion(
 pub async fn list_records(store: &Store, actor: &Actor, worker_id: Uuid) -> Result<Vec<Record>> {
     require_read_or_self(actor, worker_id)?;
     let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    scopes::require_in_scope(&mut conn, actor, worker_id).await?;
     worker_records(&mut conn, actor.organization_id, worker_id).await
 }
 
@@ -725,6 +744,7 @@ pub async fn verify_record(store: &Store, actor: &Actor, record_id: Uuid) -> Res
         .ok_or(Error::NotFound(RECORD))?
         .into()
     };
+    ensure_in_scope(store, actor, before.worker_id).await?;
     if before.verified_by.is_some() {
         return Ok(before);
     }
@@ -770,6 +790,7 @@ pub async fn worker_standing(
     if !worker_exists(&mut conn, org, worker_id).await? {
         return Err(Error::NotFound("worker"));
     }
+    scopes::require_in_scope(&mut conn, actor, worker_id).await?;
     let roles = current_role_ids(&mut conn, org, worker_id, today).await?;
     let items = all_items(&mut conn, org).await?;
     let records = worker_records(&mut conn, org, worker_id).await?;
@@ -845,10 +866,12 @@ pub async fn expiring(
     validate_within_days(within_days)?;
     let cutoff = today + Duration::days(within_days);
     let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    let scope = scopes::worker_scope(&mut conn, actor).await?;
     let records = all_records(&mut conn, actor.organization_id).await?;
     let mut out: Vec<Record> = current_per_pair(&records)
         .into_iter()
         .filter(|r| r.expires_on.is_some_and(|e| e <= cutoff))
+        .filter(|r| scopes::allows(&scope, actor, r.worker_id))
         .collect();
     out.sort_by_key(|r| (r.expires_on, r.id));
     Ok(out)

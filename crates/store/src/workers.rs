@@ -15,6 +15,7 @@ use crate::Store;
 use crate::audit;
 use crate::crypto::Crypto;
 use crate::db::{Page, Tx, db_err, now};
+use crate::scopes;
 
 const WORKER: &str = "worker";
 
@@ -523,6 +524,7 @@ pub async fn get_worker(store: &Store, actor: &Actor, id: Uuid) -> Result<Worker
         actor.require(Permission::WorkersRead)?;
     }
     let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    scopes::require_in_scope(&mut conn, actor, id).await?;
     load_worker(&mut conn, actor.organization_id, id).await
 }
 
@@ -546,6 +548,11 @@ pub async fn list_workers(
     page: Page,
 ) -> Result<(Vec<Worker>, i64)> {
     actor.require(Permission::WorkersRead)?;
+    let scope = {
+        let mut conn = store.pool.acquire().await.map_err(db_err)?;
+        scopes::with_self(scopes::worker_scope(&mut conn, actor).await?, actor)
+    };
+    let (scope_sql, scope_ids) = scopes::scope_clause("id", &scope);
     let status = f.status.map(WorkerStatus::as_str);
     let worker_type = f.worker_type.map(WorkerType::as_str);
     let pattern =
@@ -553,8 +560,8 @@ pub async fn list_workers(
             .map(str::trim)
             .filter(|q| !q.is_empty())
             .map(|q| format!("%{}%", escape_like(q)));
-    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) FROM workers WHERE {WORKER_FILTER}"
+    let mut count_q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM workers WHERE {WORKER_FILTER}{scope_sql}"
     )))
     .bind(actor.organization_id)
     .bind(status)
@@ -567,12 +574,13 @@ pub async fn list_workers(
     .bind(pattern.as_deref())
     .bind(pattern.as_deref())
     .bind(pattern.as_deref())
-    .bind(pattern.as_deref())
-    .fetch_one(&store.pool)
-    .await
-    .map_err(db_err)?;
-    let rows = sqlx::query_as::<_, WorkerRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT {WORKER_COLS} FROM workers WHERE {WORKER_FILTER}
+    .bind(pattern.as_deref());
+    for id in &scope_ids {
+        count_q = count_q.bind(*id);
+    }
+    let total: i64 = count_q.fetch_one(&store.pool).await.map_err(db_err)?;
+    let mut rows_q = sqlx::query_as::<_, WorkerRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {WORKER_COLS} FROM workers WHERE {WORKER_FILTER}{scope_sql}
          ORDER BY legal_last_name, legal_first_name, id
          LIMIT ? OFFSET ?"
     )))
@@ -587,12 +595,16 @@ pub async fn list_workers(
     .bind(pattern.as_deref())
     .bind(pattern.as_deref())
     .bind(pattern.as_deref())
-    .bind(pattern.as_deref())
-    .bind(page.limit)
-    .bind(page.offset)
-    .fetch_all(&store.pool)
-    .await
-    .map_err(db_err)?;
+    .bind(pattern.as_deref());
+    for id in &scope_ids {
+        rows_q = rows_q.bind(*id);
+    }
+    let rows = rows_q
+        .bind(page.limit)
+        .bind(page.offset)
+        .fetch_all(&store.pool)
+        .await
+        .map_err(db_err)?;
     let workers = rows
         .into_iter()
         .map(Worker::try_from)
@@ -1557,6 +1569,18 @@ mod tests {
             .await
             .unwrap();
         let manager = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        // Scoped to the employer, so the manager sees the employer's workers.
+        crate::scopes::add_user_scope(
+            &store,
+            &owner,
+            manager.user_id,
+            hrms_core::scopes::NewUserScope {
+                kind: hrms_core::scopes::ScopeKind::LegalEmployer,
+                ref_id: e.id,
+            },
+        )
+        .await
+        .unwrap();
         let payroll = actor_with(&store, &owner, &[AccessRole::PayrollAdmin]).await;
 
         assert!(matches!(

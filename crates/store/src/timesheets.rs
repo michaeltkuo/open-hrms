@@ -23,6 +23,7 @@ use crate::audit;
 use crate::db::{Tx, db_err, now};
 use crate::notifications::notify_permission_holders;
 use crate::pay_periods;
+use crate::scopes;
 use crate::time_entries;
 use crate::webhooks::emit;
 
@@ -110,6 +111,12 @@ fn ensure_read(actor: &Actor, worker_id: Uuid) -> Result<()> {
         return Ok(());
     }
     actor.require(Permission::TimeRead)
+}
+
+/// Scope check for another worker's timesheet (PLT-2). Self and unscoped actors always pass.
+async fn ensure_in_scope(store: &Store, actor: &Actor, worker_id: Uuid) -> Result<()> {
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    scopes::require_in_scope(&mut conn, actor, worker_id).await
 }
 
 /// Submission: the worker signed in as a person, or `TimeManage`.
@@ -310,6 +317,7 @@ pub async fn get_or_create(
     period_id: Uuid,
 ) -> Result<TimesheetView> {
     ensure_read(actor, worker_id)?;
+    ensure_in_scope(store, actor, worker_id).await?;
     let org = actor.organization_id;
     let (existing, period) = {
         let mut conn = store.pool.acquire().await.map_err(db_err)?;
@@ -370,12 +378,17 @@ pub async fn list(store: &Store, actor: &Actor, filter: TimesheetFilter) -> Resu
     };
     let status = filter.status.map(TimesheetStatus::as_str);
     let mut conn = store.pool.acquire().await.map_err(db_err)?;
-    let rows = sqlx::query_as::<_, TimesheetRow>(sqlx::AssertSqlSafe(format!(
+    if let Some(w) = worker_id {
+        scopes::require_in_scope(&mut conn, actor, w).await?;
+    }
+    let scope = scopes::with_self(scopes::worker_scope(&mut conn, actor).await?, actor);
+    let (scope_sql, scope_ids) = scopes::scope_clause("worker_id", &scope);
+    let mut query = sqlx::query_as::<_, TimesheetRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM timesheets
          WHERE organization_id = ?
            AND (? IS NULL OR pay_period_id = ?)
            AND (? IS NULL OR status = ?)
-           AND (? IS NULL OR worker_id = ?)
+           AND (? IS NULL OR worker_id = ?){scope_sql}
          ORDER BY created_at, id"
     )))
     .bind(actor.organization_id)
@@ -384,10 +397,11 @@ pub async fn list(store: &Store, actor: &Actor, filter: TimesheetFilter) -> Resu
     .bind(status)
     .bind(status)
     .bind(worker_id)
-    .bind(worker_id)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(db_err)?;
+    .bind(worker_id);
+    for id in &scope_ids {
+        query = query.bind(*id);
+    }
+    let rows = query.fetch_all(&mut *conn).await.map_err(db_err)?;
     rows.into_iter().map(Timesheet::try_from).collect()
 }
 
@@ -503,6 +517,7 @@ pub async fn submit(store: &Store, actor: &Actor, id: Uuid) -> Result<Timesheet>
     let org = actor.organization_id;
     let before = load(store, org, id).await?;
     ensure_submit(actor, before.worker_id)?;
+    ensure_in_scope(store, actor, before.worker_id).await?;
     let status = next_status(before.status, Action::Submit)?;
     let period_end = {
         let mut conn = store.pool.acquire().await.map_err(db_err)?;
@@ -534,6 +549,7 @@ pub async fn submit(store: &Store, actor: &Actor, id: Uuid) -> Result<Timesheet>
 pub async fn approve(store: &Store, actor: &Actor, id: Uuid) -> Result<Timesheet> {
     actor.require(Permission::TimeManage)?;
     let before = load(store, actor.organization_id, id).await?;
+    ensure_in_scope(store, actor, before.worker_id).await?;
     let status = next_status(before.status, Action::Approve)?;
     let t = now();
     let mut after = before.clone();
@@ -563,6 +579,7 @@ pub async fn reject(store: &Store, actor: &Actor, id: Uuid, text: &str) -> Resul
         text: text.to_string(),
     })?;
     let before = load(store, actor.organization_id, id).await?;
+    ensure_in_scope(store, actor, before.worker_id).await?;
     let status = next_status(before.status, Action::Reject)?;
     let t = now();
     let mut after = before.clone();
@@ -594,6 +611,7 @@ pub async fn reject(store: &Store, actor: &Actor, id: Uuid, text: &str) -> Resul
 pub async fn comment(store: &Store, actor: &Actor, id: Uuid, text: &str) -> Result<Timesheet> {
     let before = load(store, actor.organization_id, id).await?;
     ensure_comment(actor, before.worker_id)?;
+    ensure_in_scope(store, actor, before.worker_id).await?;
     let text = validate_comment(&CommentInput {
         text: text.to_string(),
     })?;
