@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "hrms-api"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "chrono",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "hrms-core"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "hrms-mcp"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "hrms-server"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "hrms-store"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
