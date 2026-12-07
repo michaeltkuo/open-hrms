@@ -163,3 +163,7 @@ code.secret { display: block; word-break: break-all; background: #fafaf8; border
 /* WP-513 */
 .worker-portal .portal-panel h3 { font-size: 1rem; margin: 0; }
 .worker-portal .portal-panel > .portal-task-head { width: 100%; }
+
+/* WP-413 */
+.worker-portal .portal-panel > table { width: 100%; }
+.worker-portal .portal-panel > h3 { margin-top: 12px; }

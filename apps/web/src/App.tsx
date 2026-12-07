@@ -132,6 +132,7 @@ function SignedIn() {
         <Route path="/export-profiles" element={<ExportProfilesPage />} />
         <Route path="/me/time-off" element={<MyTimeOffPage />} />
         <Route path="/me/pay" element={<MyPayPage />} />
+        <Route path="/me/tax-forms" element={<MyPayPage />} />
         <Route path="/cases" element={<CasesPage />} />
         <Route path="/cases/:id" element={<CaseDetailPage />} />
         <Route path="/training" element={<TrainingPage />} />

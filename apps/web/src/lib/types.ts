@@ -2533,3 +2533,168 @@ export interface MyTrainingItem {
   name: string;
   kind: TrainingItemKind;
 }
+
+// WP-413: worker portal for time off and pay (crates/core/src/{time_off_requests,pay_runs,pay_inputs,contractor_payments,year_end}.rs)
+
+/** POST /me/time-off/requests body. The worker is the signed-in account's own worker. */
+export interface NewMyTimeOffRequest {
+  type_id: Uuid;
+  days: DayPart[];
+  note?: string | null;
+}
+
+/** POST /me/time-off/requests response: the request plus the holiday dates that were not charged. */
+export interface CreatedTimeOffRequest extends TimeOffRequest {
+  /** "YYYY-MM-DD" dates that were holidays of the legal employer and were dropped from the request. */
+  skipped_holidays: string[];
+}
+
+/** Where a pay run is in its life (crates/core/src/pay_runs.rs PayRunStatus). */
+export type PayRunStatus = "draft" | "review" | "locked" | "exported";
+
+/** What a pay line pays for (crates/core/src/pay_calc.rs EarningType). */
+export type EarningType =
+  | "regular"
+  | "overtime"
+  | "per_event"
+  | "per_shift"
+  | "daily"
+  | "salary"
+  | "project_fee"
+  | "per_unit"
+  | "commission"
+  | "bonus"
+  | "reimbursement"
+  | "time_off_paid"
+  | "holiday"
+  | "adjustment"
+  | "minimum_wage_make_up"
+  | "retro";
+
+/** One pay line in a locked run (flattened PayLineOut in crates/core/src/pay_runs.rs PayRunLine). */
+export interface PayRunLine {
+  id: Uuid;
+  pay_run_id: Uuid;
+  worker_id: Uuid;
+  position: number;
+  /** Set on retro lines: the earlier pay period they pay for. */
+  for_period_id: Uuid | null;
+  earning: EarningType;
+  role_id: Uuid | null;
+  minutes: Minutes | null;
+  quantity: number | null;
+  /** Cents per hour for hourly lines, cents per unit for per-unit lines. */
+  rate: Cents | null;
+  amount: Cents;
+  explanation: string;
+  source_ids: Uuid[];
+}
+
+/** One locked run's pay for the signed-in worker (GET /me/pay). Dates are "YYYY-MM-DD". */
+export interface MyPayRun {
+  pay_run_id: Uuid;
+  pay_period_id: Uuid;
+  start_date: string;
+  end_date: string;
+  pay_date: string;
+  status: PayRunStatus;
+  gross: Cents;
+  lines: PayRunLine[];
+}
+
+/** How a contractor payment was made (crates/core/src/contractor_payments.rs Method). */
+export type ContractorPaymentMethod = "ach" | "check" | "card" | "cash" | "other";
+
+/** A payment to a contractor (GET /me/payments). `paid_on` is "YYYY-MM-DD". */
+export interface ContractorPayment {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  legal_employer_id: Uuid;
+  paid_on: string;
+  amount: Cents;
+  method: ContractorPaymentMethod;
+  reference: string | null;
+  memo: string | null;
+  work_log_ids: Uuid[];
+  event_ids: Uuid[];
+  reportable_1099: boolean;
+  voided: boolean;
+  void_reason: string | null;
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The kind of a pay input, tagged by `type` (crates/core/src/pay_inputs.rs InputKind). */
+export type PayInputKind =
+  | {
+      type: "commission_sale";
+      basis: CommissionBase;
+      revenue: Cents;
+      reference: string;
+    }
+  | {
+      type: "units";
+      role_id: Uuid | null;
+      quantity: number;
+      unit_label: string;
+    }
+  | { type: "bonus"; discretionary: boolean }
+  | { type: "reimbursement"; category: string }
+  | { type: "adjustment" };
+
+/** Where a pay input is in its life (crates/core/src/pay_inputs.rs InputStatus). */
+export type PayInputStatus = "submitted" | "approved" | "rejected" | "included";
+
+/** A pay input as the API returns it (GET /me/pay-inputs, POST /me/pay-inputs). `date` is "YYYY-MM-DD". */
+export interface PayInput {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  date: string;
+  kind: PayInputKind;
+  /** Only bonus, reimbursement and adjustment carry an amount. */
+  amount: Cents | null;
+  note: string | null;
+  status: PayInputStatus;
+  pay_run_id: Uuid | null;
+  created_by: Uuid;
+  decided_by: Uuid | null;
+  decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /me/pay-inputs body. Workers may submit units and reimbursements for themselves. */
+export interface NewMyPayInput {
+  date: string;
+  kind: PayInputKind;
+  amount?: Cents | null;
+  note?: string | null;
+}
+
+/** Which information return a year-end form is (crates/core/src/year_end.rs FormKind). */
+export type YearEndFormKind = "w2" | "nec1099";
+
+/** Where a year-end form is in its life (crates/core/src/year_end.rs FormStatus). */
+export type YearEndFormStatus = "not_started" | "data_ready" | "filed" | "delivered" | "corrected";
+
+/** A tax form for one tax year (GET /me/tax-forms, which lists only forms with a document attached). */
+export interface YearEndForm {
+  id: Uuid;
+  organization_id: Uuid;
+  tax_year: number;
+  legal_employer_id: Uuid;
+  worker_id: Uuid;
+  kind: YearEndFormKind;
+  status: YearEndFormStatus;
+  /** W-2 wages or 1099-NEC nonemployee compensation, in cents. */
+  box1_or_wages: Cents;
+  /** The filed PDF. Download it from GET /documents/{document_id}/content. */
+  document_id: Uuid | null;
+  notes: string | null;
+  updated_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
