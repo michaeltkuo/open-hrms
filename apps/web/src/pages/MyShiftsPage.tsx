@@ -1,37 +1,78 @@
-/** My shifts (WP-313): upcoming shifts, drop a shift, propose a swap, the open board, my requests and swaps. */
+/** My shifts (WP-313, WP-315): upcoming shifts, offers, my drops, drop a shift, propose a swap, the open board,
+ * my requests and swaps. Times show in each shift's location time zone. */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../lib/api";
-import type { BoardItem, SessionUser, Shift, ShiftRequest, ShiftSwap, ShiftSwapInput, Uuid } from "../lib/types";
+import type {
+  BoardItem,
+  MyOffer,
+  MyShift,
+  SessionUser,
+  ShiftDrop,
+  ShiftRequest,
+  ShiftSwap,
+  ShiftSwapInput,
+  SwapCandidate,
+  Uuid,
+} from "../lib/types";
 import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { timeInZone } from "../components/ShiftForm";
 
 /** A shift starting sooner than this cannot be dropped (the server enforces it too). */
 const DROP_CUTOFF_MS = 120 * 60 * 1000;
 
-const fmtWhen = (iso: string) =>
-  new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+/** "Mon, Jan 5, 2:00 PM EST" for a shift start in its location's time zone. */
+const fmtWhen = (iso: string, tz: string) =>
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  }).format(new Date(iso));
 const localDate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const words = (s: string) => s.replace(/_/g, " ");
 const short = (id: Uuid) => `Shift ${id.slice(0, 8)}`;
-const canDrop = (s: Shift) => new Date(s.starts_at).getTime() - Date.now() >= DROP_CUTOFF_MS;
+const canDrop = (s: MyShift) => new Date(s.starts_at).getTime() - Date.now() >= DROP_CUTOFF_MS;
 
 export function MyShiftsPage() {
   const qc = useQueryClient();
   const me = useQuery({ queryKey: ["me"], queryFn: () => get<SessionUser>("/me") });
   const mine = useQuery({
     queryKey: ["me-shifts"],
-    queryFn: () => get<Shift[]>(`/me/shifts?from=${localDate(new Date())}`),
+    queryFn: () => get<MyShift[]>(`/me/shifts?from=${localDate(new Date())}`),
   });
   const board = useQuery({ queryKey: ["me-board"], queryFn: () => get<BoardItem[]>("/me/board") });
+  const offers = useQuery({ queryKey: ["me-offers"], queryFn: () => get<MyOffer[]>("/me/offers") });
+  const drops = useQuery({ queryKey: ["me-drops"], queryFn: () => get<ShiftDrop[]>("/me/drops") });
   const requests = useQuery({ queryKey: ["shift-requests"], queryFn: () => get<ShiftRequest[]>("/shift-requests") });
   const swaps = useQuery({ queryKey: ["shift-swaps"], queryFn: () => get<ShiftSwap[]>("/shift-swaps") });
+
+  const [givenId, setGivenId] = useState("");
+  const [takenId, setTakenId] = useState("");
+
+  const candidates = useQuery({
+    queryKey: ["swap-candidates", givenId],
+    queryFn: () => get<SwapCandidate[]>(`/me/swap-candidates?my_shift_id=${givenId}`),
+    enabled: givenId !== "",
+  });
 
   const act = useMutation({
     mutationFn: ({ path, body }: { path: string; body?: unknown }) => post<unknown>(path, body ?? {}),
     onSuccess: () => {
-      for (const key of ["me-shifts", "me-board", "shift-requests", "shift-swaps", "me-clock"]) {
+      for (const key of [
+        "me-shifts",
+        "me-board",
+        "me-offers",
+        "me-drops",
+        "swap-candidates",
+        "shift-requests",
+        "shift-swaps",
+        "me-clock",
+      ]) {
         void qc.invalidateQueries({ queryKey: [key] });
       }
     },
@@ -39,20 +80,19 @@ export function MyShiftsPage() {
   const run = (path: string, body?: unknown, onDone?: () => void) =>
     act.mutate({ path, body }, { onSuccess: () => onDone?.() });
 
-  const [givenId, setGivenId] = useState("");
-  const [takenId, setTakenId] = useState("");
-
   const workerId = me.data?.worker_id ?? null;
   const upcoming = mine.data ?? [];
   const openBoard = board.data ?? [];
-  const swapTargets = openBoard.filter((b) => b.action === "take");
+  const offerList = offers.data ?? [];
+  const dropList = drops.data ?? [];
+  const swapTargets = candidates.data ?? [];
 
-  // Shift details for requests and swaps, which carry only ids.
-  const known = new Map<Uuid, Shift>();
-  for (const s of [...upcoming, ...openBoard]) known.set(s.id, s);
+  // Shift details for requests, swaps and drops, which carry only ids.
+  const known = new Map<Uuid, MyShift>();
+  for (const s of [...upcoming, ...openBoard, ...offerList]) known.set(s.id, s);
   const describe = (id: Uuid) => {
     const s = known.get(id);
-    return s ? fmtWhen(s.starts_at) : short(id);
+    return s ? fmtWhen(s.starts_at, s.location_time_zone) : short(id);
   };
 
   const boardButtons = (b: BoardItem) => {
@@ -68,7 +108,18 @@ export function MyShiftsPage() {
   return (
     <div className="worker-portal">
       <PageHeader title="My shifts" />
-      <ErrorBanner error={act.error ?? mine.error ?? board.error ?? requests.error ?? swaps.error} />
+      <ErrorBanner
+        error={
+          act.error ??
+          mine.error ??
+          board.error ??
+          offers.error ??
+          drops.error ??
+          requests.error ??
+          swaps.error ??
+          candidates.error
+        }
+      />
 
       <section className="card">
         <h2>Upcoming shifts</h2>
@@ -79,13 +130,16 @@ export function MyShiftsPage() {
             rows={upcoming}
             empty="No upcoming shifts."
             columns={[
-              { header: "When", cell: (s: Shift) => fmtWhen(s.starts_at) },
-              { header: "Until", cell: (s: Shift) => fmtTime(s.ends_at) },
-              { header: "Unpaid break", cell: (s: Shift) => `${s.unpaid_break_minutes} min` },
-              { header: "Notes", cell: (s: Shift) => s.notes ?? "" },
+              { header: "When", cell: (s: MyShift) => fmtWhen(s.starts_at, s.location_time_zone) },
+              { header: "Until", cell: (s: MyShift) => timeInZone(s.ends_at, s.location_time_zone) },
+              { header: "Role", cell: (s: MyShift) => s.role_name },
+              { header: "Location", cell: (s: MyShift) => s.location_name },
+              { header: "Event", cell: (s: MyShift) => s.event_name ?? "" },
+              { header: "Unpaid break", cell: (s: MyShift) => `${s.unpaid_break_minutes} min` },
+              { header: "Notes", cell: (s: MyShift) => s.notes ?? "" },
               {
                 header: "",
-                cell: (s: Shift) =>
+                cell: (s: MyShift) =>
                   canDrop(s) ? (
                     <button
                       className="link"
@@ -108,8 +162,58 @@ export function MyShiftsPage() {
       </section>
 
       <section className="card">
+        <h2>Offers</h2>
+        <p className="muted">Shifts a manager has offered to you. Accept or decline each one.</p>
+        <Table
+          rows={offerList}
+          empty="No offers."
+          columns={[
+            { header: "When", cell: (o: MyOffer) => fmtWhen(o.starts_at, o.location_time_zone) },
+            { header: "Until", cell: (o: MyOffer) => timeInZone(o.ends_at, o.location_time_zone) },
+            { header: "Role", cell: (o: MyOffer) => o.role_name },
+            { header: "Location", cell: (o: MyOffer) => o.location_name },
+            {
+              header: "",
+              cell: (o: MyOffer) => (
+                <>
+                  <button className="link" disabled={act.isPending} onClick={() => run(`/shifts/${o.id}/offer/accept`)}>
+                    Accept
+                  </button>{" "}
+                  <button className="link" disabled={act.isPending} onClick={() => run(`/shifts/${o.id}/offer/decline`)}>
+                    Decline
+                  </button>
+                </>
+              ),
+            },
+          ]}
+        />
+      </section>
+
+      <section className="card">
+        <h2>My drops</h2>
+        <p className="muted">Shifts you offered up. They stay yours until someone takes them.</p>
+        <Table
+          rows={dropList}
+          empty="No drops."
+          columns={[
+            { header: "Shift", cell: (d: ShiftDrop) => describe(d.shift_id) },
+            { header: "Status", cell: (d: ShiftDrop) => words(d.status) },
+            {
+              header: "",
+              cell: (d: ShiftDrop) =>
+                d.status === "open" ? (
+                  <button className="link" disabled={act.isPending} onClick={() => run(`/shift-drops/${d.id}/cancel`)}>
+                    Cancel
+                  </button>
+                ) : null,
+            },
+          ]}
+        />
+      </section>
+
+      <section className="card">
         <h2>Propose a swap</h2>
-        <p className="muted">Swap one of your shifts with a coworker shift that is listed on the board as dropped.</p>
+        <p className="muted">Swap one of your shifts with a coworker shift.</p>
         <form
           className="form"
           onSubmit={(e) => {
@@ -122,26 +226,34 @@ export function MyShiftsPage() {
           }}
         >
           <Field label="My shift">
-            <select value={givenId} onChange={(e) => setGivenId(e.target.value)}>
+            <select
+              value={givenId}
+              onChange={(e) => {
+                setGivenId(e.target.value);
+                setTakenId("");
+              }}
+            >
               <option value="">Choose a shift</option>
               {upcoming.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {fmtWhen(s.starts_at)}
+                  {fmtWhen(s.starts_at, s.location_time_zone)} · {s.role_name}
                 </option>
               ))}
             </select>
           </Field>
           <Field label="Coworker shift">
-            <select value={takenId} onChange={(e) => setTakenId(e.target.value)}>
+            <select value={takenId} onChange={(e) => setTakenId(e.target.value)} disabled={givenId === ""}>
               <option value="">Choose a shift</option>
-              {swapTargets.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {fmtWhen(b.starts_at)}
+              {swapTargets.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {fmtWhen(c.starts_at, c.location_time_zone)} · {c.role_name} · {c.worker_first_name}
                 </option>
               ))}
             </select>
           </Field>
-          {swapTargets.length === 0 && <p className="muted">No coworker shifts are available to swap right now.</p>}
+          {givenId !== "" && swapTargets.length === 0 && !candidates.isPending && (
+            <p className="muted">No coworker shifts are available to swap with this one.</p>
+          )}
           <button type="submit" disabled={act.isPending || !givenId || !takenId}>
             Propose swap
           </button>
@@ -157,8 +269,10 @@ export function MyShiftsPage() {
             rows={openBoard}
             empty="No open shifts on the board."
             columns={[
-              { header: "When", cell: (b: BoardItem) => fmtWhen(b.starts_at) },
-              { header: "Until", cell: (b: BoardItem) => fmtTime(b.ends_at) },
+              { header: "When", cell: (b: BoardItem) => fmtWhen(b.starts_at, b.location_time_zone) },
+              { header: "Until", cell: (b: BoardItem) => timeInZone(b.ends_at, b.location_time_zone) },
+              { header: "Role", cell: (b: BoardItem) => b.role_name },
+              { header: "Location", cell: (b: BoardItem) => b.location_name },
               { header: "Open slots", cell: (b: BoardItem) => String(b.open_slots) },
               { header: "", cell: boardButtons },
             ]}

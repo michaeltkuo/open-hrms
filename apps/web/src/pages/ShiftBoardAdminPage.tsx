@@ -1,11 +1,12 @@
-/** Shift board, manager view (WP-311). Tabs for pending shift requests and accepted swaps waiting for approval.
- * Approve and decline buttons are shown only to roles that may change schedules. */
+/** Shift board, manager view (WP-311, WP-315). Tabs for pending shift requests, accepted swaps waiting for
+ * approval, and open shift drops. Approve and decline buttons are shown only to roles that may change schedules. */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, get } from "../lib/api";
 import type {
   AccountUser,
   JobRole,
+  ShiftDrop,
   ShiftRequest,
   ShiftSwap,
   ShiftView,
@@ -17,11 +18,12 @@ import { ErrorBanner, PageHeader, Table } from "../components/ui";
 import { canReadSchedule, canWriteSchedule, errorMessage, rangeInZone } from "../components/ShiftForm";
 import { workerName } from "./WorkersPage";
 
-type Tab = "requests" | "swaps";
+type Tab = "requests" | "swaps" | "drops";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "requests", label: "Requests" },
   { value: "swaps", label: "Swaps" },
+  { value: "drops", label: "Open drops" },
 ];
 
 export function ShiftBoardAdminPage() {
@@ -40,6 +42,11 @@ export function ShiftBoardAdminPage() {
   const swaps = useQuery({
     queryKey: ["shift-swaps", "accepted"],
     queryFn: () => get<ShiftSwap[]>("/shift-swaps?status=accepted"),
+    enabled: canRead,
+  });
+  const drops = useQuery({
+    queryKey: ["shift-drops", "open"],
+    queryFn: () => get<ShiftDrop[]>("/shift-drops?status=open"),
     enabled: canRead,
   });
   const shifts = useQuery({ queryKey: ["shifts", "all"], queryFn: () => get<ShiftView[]>("/shifts"), enabled: canRead });
@@ -109,7 +116,7 @@ export function ShiftBoardAdminPage() {
       </>
     );
 
-  const error = me.error ?? requests.error ?? swaps.error ?? shifts.error ?? workers.error ?? decide.error;
+  const error = me.error ?? requests.error ?? swaps.error ?? drops.error ?? shifts.error ?? workers.error ?? decide.error;
 
   return (
     <>
@@ -128,6 +135,7 @@ export function ShiftBoardAdminPage() {
             {t.label}
             {t.value === "requests" && requests.data ? ` (${requests.data.length})` : ""}
             {t.value === "swaps" && swaps.data ? ` (${swaps.data.length})` : ""}
+            {t.value === "drops" && drops.data ? ` (${drops.data.length})` : ""}
           </button>
         ))}
       </nav>
@@ -172,6 +180,50 @@ export function ShiftBoardAdminPage() {
             },
             { header: "Status", cell: (s) => s.status },
             { header: "", cell: (s) => actions(`/shift-swaps/${s.id}`, ["Approve", ""]) },
+          ]}
+        />
+      )}
+
+      {tab === "drops" && (
+        <Table<ShiftDrop>
+          rows={drops.data ?? []}
+          empty="No open drops."
+          columns={[
+            {
+              header: "Date",
+              cell: (d) => {
+                const s = shiftById(d.shift_id);
+                if (!s) return "Shift no longer listed";
+                const tz = locations.data?.find((l) => l.id === s.location_id)?.time_zone ?? "UTC";
+                return new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric" }).format(
+                  new Date(s.starts_at),
+                );
+              },
+            },
+            {
+              header: "Time",
+              cell: (d) => {
+                const s = shiftById(d.shift_id);
+                if (!s) return "";
+                const tz = locations.data?.find((l) => l.id === s.location_id)?.time_zone ?? "UTC";
+                return rangeInZone(s.starts_at, s.ends_at, tz);
+              },
+            },
+            {
+              header: "Role",
+              cell: (d) => {
+                const s = shiftById(d.shift_id);
+                return s ? (roles.data?.find((r) => r.id === s.role_id)?.name ?? "Role") : "";
+              },
+            },
+            {
+              header: "Location",
+              cell: (d) => {
+                const s = shiftById(d.shift_id);
+                return s ? (locations.data?.find((l) => l.id === s.location_id)?.name ?? "") : "";
+              },
+            },
+            { header: "Dropped by", cell: (d) => workerOf(d.worker_id) },
           ]}
         />
       )}

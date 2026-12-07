@@ -1,8 +1,8 @@
-/** Clock (WP-313): clock in and out, breaks, a ticking timer and today's entries for the signed-in worker. */
+/** Clock (WP-313, WP-315): clock in and out, breaks, a ticking timer and today's entries for the signed-in worker. */
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { get, post } from "../lib/api";
-import type { EntryView, JobRole, SessionUser, Shift, TimeEntry, Uuid } from "../lib/types";
+import { ApiError, get, post } from "../lib/api";
+import type { EntryView, JobRoleRef, MyShift, SessionUser, TimeEntry, Uuid } from "../lib/types";
 import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
 
 const localDate = (d: Date) =>
@@ -35,10 +35,12 @@ export function MyClockPage() {
   });
   const shifts = useQuery({
     queryKey: ["me-shifts-clock", today],
-    queryFn: () => get<Shift[]>(`/me/shifts?from=${today}&to=${tomorrow}`),
+    queryFn: () => get<MyShift[]>(`/me/shifts?from=${today}&to=${tomorrow}`),
   });
-  // Roles are readable only by some access roles; without them a worker clocks in against a shift.
-  const roles = useQuery({ queryKey: ["job-roles"], queryFn: () => get<JobRole[]>("/job-roles") });
+  // Workers cannot read /job-roles; /me/roles lists the roles they may clock in under.
+  // A 403 means the account is not linked to a worker, so the clock is hidden.
+  const roles = useQuery({ queryKey: ["me-roles"], queryFn: () => get<JobRoleRef[]>("/me/roles") });
+  const notLinked = roles.error instanceof ApiError && roles.error.status === 403;
 
   const [shiftId, setShiftId] = useState("");
   const [roleChoice, setRoleChoice] = useState("");
@@ -62,7 +64,7 @@ export function MyClockPage() {
     },
   });
 
-  const pickedShift = shiftId ? shifts.data?.find((s) => s.id === shiftId) ?? null : null;
+  const pickedShift: MyShift | null = shiftId ? shifts.data?.find((s) => s.id === shiftId) ?? null : null;
   const roleId: Uuid = pickedShift ? pickedShift.role_id : roleChoice;
   const canClockIn = !running && roleId !== "" && workerId !== null;
 
@@ -78,10 +80,19 @@ export function MyClockPage() {
   const elapsed = running ? now - Date.parse(entry.clock_in) : 0;
   const breakElapsed = openBreak ? now - Date.parse(openBreak.start) : 0;
 
+  if (notLinked) {
+    return (
+      <div className="worker-portal">
+        <PageHeader title="Clock" />
+        <p className="muted">Your account is not linked to a worker.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="worker-portal">
       <PageHeader title="Clock" />
-      <ErrorBanner error={act.error ?? clock.error ?? todays.error} />
+      <ErrorBanner error={act.error ?? clock.error ?? todays.error ?? roles.error} />
 
       <section className="card clock-panel">
         {clock.isPending ? (
@@ -124,7 +135,7 @@ export function MyClockPage() {
                   <option value="">No shift</option>
                   {(shifts.data ?? []).map((s) => (
                     <option key={s.id} value={s.id}>
-                      {fmtTime(s.starts_at)} to {fmtTime(s.ends_at)}
+                      {fmtTime(s.starts_at)} to {fmtTime(s.ends_at)} · {s.role_name} · {s.location_name}
                     </option>
                   ))}
                 </select>
