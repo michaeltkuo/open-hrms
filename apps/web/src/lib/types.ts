@@ -341,3 +341,191 @@ export interface UpdateWorkLocation {
   time_zone?: string;
   active?: boolean;
 }
+
+// WP-311: scheduling admin. Mirrors crates/core/src/{scheduling,shift_board,conflicts}.rs.
+
+/** Access roles as the API serializes them (GET /me `roles`). */
+export type AccessRole =
+  | "owner"
+  | "hr_admin"
+  | "payroll_admin"
+  | "manager"
+  | "employee"
+  | "contractor"
+  | "accountant"
+  | "investigator";
+
+/** GET /me. The signed-in user; `roles` decides which schedule actions are shown. */
+export interface AccountUser {
+  id: Uuid;
+  email: string;
+  display_name: string;
+  worker_id: Uuid | null;
+  roles: AccessRole[];
+  active: boolean;
+  created_at: string;
+}
+
+export type EventStatus = "draft" | "confirmed" | "cancelled";
+export type FillMethod = "assign" | "claim" | "request";
+export type ShiftStatus = "draft" | "published" | "cancelled";
+export type AssignmentStatus = "assigned" | "offered" | "declined" | "dropped" | "removed";
+
+/** A dated block of work, such as a festival. Dates are "YYYY-MM-DD". */
+export interface Event {
+  id: Uuid;
+  organization_id: Uuid;
+  name: string;
+  location_id: Uuid | null;
+  starts_on: string;
+  ends_on: string;
+  notes: string | null;
+  custom_fields: Record<string, unknown>;
+  status: EventStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /events body. */
+export interface NewEvent {
+  name: string;
+  location_id?: Uuid | null;
+  starts_on: string;
+  ends_on: string;
+  notes?: string | null;
+  custom_fields?: Record<string, unknown>;
+}
+
+/** PATCH /events/{id} body. Omit to leave unchanged; null clears `location_id` or `notes`. */
+export interface UpdateEvent {
+  name?: string;
+  location_id?: Uuid | null;
+  starts_on?: string;
+  ends_on?: string;
+  notes?: string | null;
+  custom_fields?: Record<string, unknown>;
+  status?: "draft" | "confirmed";
+}
+
+/** One pay line. Fields that do not apply to the basis must be absent. Amounts are cents. */
+export interface PayLineInput {
+  role_id?: Uuid | null;
+  basis: PayBasis;
+  amount: Cents;
+  unit_label?: string | null;
+  commission_bps?: number | null;
+  commission_base?: "booked" | "collected" | null;
+  draw?: Cents | null;
+  overtime_eligible?: boolean;
+  description?: string | null;
+}
+
+/** A slot of work at one location for one role. Times are RFC 3339 instants. */
+export interface Shift {
+  id: Uuid;
+  organization_id: Uuid;
+  event_id: Uuid | null;
+  location_id: Uuid;
+  role_id: Uuid;
+  starts_at: string;
+  ends_at: string;
+  unpaid_break_minutes: number;
+  headcount: number;
+  fill_method: FillMethod;
+  pay_override: PayLineInput | null;
+  notes: string | null;
+  status: ShiftStatus;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /shifts body. Defaults when omitted: 0 break minutes, headcount 1, fill method `assign`. */
+export interface NewShift {
+  event_id?: Uuid | null;
+  location_id: Uuid;
+  role_id: Uuid;
+  starts_at: string;
+  ends_at: string;
+  unpaid_break_minutes?: number;
+  headcount?: number;
+  fill_method?: FillMethod;
+  pay_override?: PayLineInput | null;
+  notes?: string | null;
+}
+
+/** One worker's place on one shift. */
+export interface Assignment {
+  id: Uuid;
+  organization_id: Uuid;
+  shift_id: Uuid;
+  worker_id: Uuid;
+  status: AssignmentStatus;
+  assigned_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A shift from GET /shifts and GET /shifts/{id}, with its assigned workers and open slots. */
+export interface ShiftView extends Shift {
+  /** Assignments with status `assigned` only. */
+  assigned: Assignment[];
+  open_slots: number;
+}
+
+export type ConflictKind =
+  | "double_booked"
+  | "too_little_rest"
+  | "projected_overtime"
+  | "time_off"
+  | "minor_hours"
+  | "minor_time_of_day"
+  | "minor_school_day";
+
+/** `block` stops an assignment; `warn` is shown to the manager only. */
+export type ConflictSeverity = "block" | "warn";
+
+export interface ConflictWarning {
+  kind: ConflictKind;
+  severity: ConflictSeverity;
+  message: string;
+}
+
+/** POST /shifts/{id}/assign response: the assignment fields plus `warnings`. */
+export type AssignResult = Assignment & { warnings: ConflictWarning[] };
+
+export type RequestStatus = "pending" | "approved" | "declined" | "withdrawn";
+export type SwapStatus = "proposed" | "accepted" | "completed" | "cancelled";
+
+/** A worker's request for a slot on a `request`-fill shift. */
+export interface ShiftRequest {
+  id: Uuid;
+  organization_id: Uuid;
+  shift_id: Uuid;
+  worker_id: Uuid;
+  status: RequestStatus;
+  decided_by: Uuid | null;
+  decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A swap of two workers' shifts. */
+export interface ShiftSwap {
+  id: Uuid;
+  organization_id: Uuid;
+  requester_shift_id: Uuid;
+  requester_worker_id: Uuid;
+  target_shift_id: Uuid;
+  target_worker_id: Uuid;
+  status: SwapStatus;
+  decided_by: Uuid | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /shifts/{id}/offer body. Returns one `offered` assignment per worker. */
+export interface OfferInput {
+  worker_ids: Uuid[];
+}
