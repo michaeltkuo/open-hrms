@@ -48,7 +48,7 @@ export interface AuditEntry {
 /** Money in integer cents (crates/core/src/money.rs). */
 export type Cents = number;
 
-export type PayBasis = "hourly" | "per_event" | "per_shift" | "daily" | "salary" | "project_fee";
+export type PayBasis = "hourly" | "per_event" | "per_shift" | "daily" | "salary" | "project_fee" | "per_unit" | "commission";
 export type WorkerEligibility = "employees" | "contractors" | "both";
 export type Eeo1Category =
   | "executive_senior_officials"
@@ -657,23 +657,6 @@ export interface ShiftDrop {
   updated_at: string;
 }
 
-export type ShiftSwapStatus = "proposed" | "accepted" | "completed" | "cancelled";
-
-/** An exchange of two assigned shifts (GET /shift-swaps). */
-export interface ShiftSwap {
-  id: Uuid;
-  organization_id: Uuid;
-  requester_shift_id: Uuid;
-  requester_worker_id: Uuid;
-  target_shift_id: Uuid;
-  target_worker_id: Uuid;
-  status: ShiftSwapStatus;
-  decided_by: Uuid | null;
-  completed_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
 /** Body of POST /shift-swaps. */
 export interface ShiftSwapInput {
   my_shift_id: Uuid;
@@ -947,18 +930,6 @@ export interface OfferInput {
 
 /** Minutes are integers (crates/core/src/time.rs `Minutes`, serialized as a plain number). */
 
-
-/** The signed-in user from `GET /me` (crates/store/src/users.rs `User`). Used to hide actions the API forbids. */
-export interface CurrentUser {
-  id: Uuid;
-  organization_id: Uuid;
-  email: string;
-  display_name: string;
-  worker_id: Uuid | null;
-  roles: AccessRole[];
-  active: boolean;
-  created_at: string;
-}
 
 /** A paid or unpaid break inside a time entry. `end` is null while the break is open. */
 export interface Break {
@@ -1509,48 +1480,6 @@ export type OnboardingTaskKind = "form" | "upload" | "acknowledgement" | "employ
 export type OnboardingTaskStatus = "open" | "done" | "waived";
 /** Checklist state. */
 export type OnboardingChecklistStatus = "open" | "complete" | "cancelled";
-/** Who does a task (crates/core/src/rules.rs Assignee). */
-export type TaskAssignee = "worker" | "employer";
-
-/** One item on a checklist (GET /me/onboarding). */
-export interface OnboardingTask {
-  id: Uuid;
-  organization_id: Uuid;
-  checklist_id: Uuid;
-  worker_id: Uuid;
-  position: number;
-  key: string;
-  title: string;
-  kind: OnboardingTaskKind;
-  assignee: TaskAssignee;
-  required: boolean;
-  /** "YYYY-MM-DD" */
-  due_date: string | null;
-  form_key: string | null;
-  policy_id: Uuid | null;
-  document_id: Uuid | null;
-  status: OnboardingTaskStatus;
-  completed_by: Uuid | null;
-  completed_at: string | null;
-  note: string | null;
-  source: string | null;
-}
-
-/** A worker's onboarding checklist (GET /me/onboarding). `tasks` is in position order. */
-export interface OnboardingChecklist {
-  id: Uuid;
-  organization_id: Uuid;
-  worker_id: Uuid;
-  status: OnboardingChecklistStatus;
-  /** "YYYY-MM-DD" */
-  start_date: string;
-  state: string;
-  created_by: Uuid;
-  created_at: string;
-  completed_at: string | null;
-  tasks: OnboardingTask[];
-}
-
 /** Body of POST /onboarding-tasks/{id}/complete. Unknown keys are rejected by the API. */
 export interface OnboardingCompleteInput {
   answers?: Record<string, unknown>;
@@ -2462,13 +2391,6 @@ export interface FeedbackMine {
 /** Item kind (crates/core/src/training.rs ItemKind). */
 
 /** Standing on one required item (crates/core/src/training.rs Standing). */
-
-/** Standing of the worker on one item. */
-export interface TrainingItemStanding {
-  item_id: Uuid;
-  item_name: string;
-  standing: TrainingStanding;
-}
 
 /** A completion of an item by a worker. */
 export interface TrainingRecord {

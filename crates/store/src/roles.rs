@@ -525,4 +525,131 @@ mod tests {
         );
         assert_eq!(list_job_roles(&store, &owner, true).await.unwrap().len(), 2);
     }
+
+    #[tokio::test]
+    async fn per_unit_and_commission_bases_store_and_read_back() {
+        let (store, owner) = setup().await;
+        for (i, basis) in [PayBasis::PerUnit, PayBasis::Commission]
+            .into_iter()
+            .enumerate()
+        {
+            let made = create_job_role(
+                &store,
+                &owner,
+                NewJobRole {
+                    default_pay_basis: basis,
+                    ..sample(&format!("Basis {i}"))
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(made.default_pay_basis, basis);
+            let read = get_job_role(&store, &owner, made.id).await.unwrap();
+            assert_eq!(read.default_pay_basis, basis);
+        }
+    }
+
+    /// Migration 0041 rebuilds `job_roles`. Run the migrations up to 0040, put a role and a
+    /// child row that references it into a database, then apply 0041: the role and the
+    /// reference must survive, and the widened CHECK must accept the new bases.
+    #[tokio::test]
+    async fn migration_0041_keeps_rows_and_child_references() {
+        use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+        use std::borrow::Cow;
+        use std::str::FromStr;
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::from_str("sqlite::memory:")
+                    .unwrap()
+                    .foreign_keys(true),
+            )
+            .await
+            .unwrap();
+        let full = sqlx::migrate!("./migrations");
+        let mut upto_0040 = sqlx::migrate!("./migrations");
+        upto_0040.migrations = Cow::Owned(
+            full.migrations
+                .iter()
+                .filter(|m| m.version < 41)
+                .cloned()
+                .collect(),
+        );
+        upto_0040.run(&pool).await.unwrap();
+
+        let (org, role, child) = (new_id(), new_id(), new_id());
+        let t = "2026-01-01T00:00:00Z";
+        sqlx::query("INSERT INTO organizations (id, name, created_at) VALUES (?, 'Org', ?)")
+            .bind(org)
+            .bind(t)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO job_roles (id, organization_id, name, default_pay_basis, eligibility, \
+             active, created_at, updated_at) VALUES (?, ?, 'Cashier', 'hourly', 'both', 1, ?, ?)",
+        )
+        .bind(role)
+        .bind(org)
+        .bind(t)
+        .bind(t)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE probe_child (id BLOB PRIMARY KEY, role_id BLOB REFERENCES job_roles(id))",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO probe_child (id, role_id) VALUES (?, ?)")
+            .bind(child)
+            .bind(role)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        full.run(&pool).await.unwrap();
+
+        let basis: String =
+            sqlx::query_scalar("SELECT default_pay_basis FROM job_roles WHERE id = ?")
+                .bind(role)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(basis, "hourly");
+        let child_role: Uuid = sqlx::query_scalar("SELECT role_id FROM probe_child WHERE id = ?")
+            .bind(child)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(child_role, role);
+        let fk_target: String =
+            sqlx::query_scalar("SELECT \"table\" FROM pragma_foreign_key_list('probe_child')")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(fk_target, "job_roles");
+        let violations = sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(violations.is_empty());
+        for new_basis in ["per_unit", "commission"] {
+            sqlx::query(
+                "INSERT INTO job_roles (id, organization_id, name, default_pay_basis, eligibility, \
+                 active, created_at, updated_at) VALUES (?, ?, ?, ?, 'both', 1, ?, ?)",
+            )
+            .bind(new_id())
+            .bind(org)
+            .bind(format!("Role {new_basis}"))
+            .bind(new_basis)
+            .bind(t)
+            .bind(t)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    }
 }

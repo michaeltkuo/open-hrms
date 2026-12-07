@@ -20,6 +20,10 @@ pub enum PayBasis {
     Daily,
     Salary,
     ProjectFee,
+    /// Paid per unit produced (same spelling as agreement lines).
+    PerUnit,
+    /// Paid a share of sales (same spelling as agreement lines).
+    Commission,
 }
 
 impl PayBasis {
@@ -31,6 +35,8 @@ impl PayBasis {
             PayBasis::Daily => "daily",
             PayBasis::Salary => "salary",
             PayBasis::ProjectFee => "project_fee",
+            PayBasis::PerUnit => "per_unit",
+            PayBasis::Commission => "commission",
         }
     }
 
@@ -42,6 +48,8 @@ impl PayBasis {
             "daily" => PayBasis::Daily,
             "salary" => PayBasis::Salary,
             "project_fee" => PayBasis::ProjectFee,
+            "per_unit" => PayBasis::PerUnit,
+            "commission" => PayBasis::Commission,
             _ => return None,
         })
     }
@@ -510,6 +518,8 @@ mod tests {
             PayBasis::Daily,
             PayBasis::Salary,
             PayBasis::ProjectFee,
+            PayBasis::PerUnit,
+            PayBasis::Commission,
         ] {
             assert_eq!(
                 serde_json::to_value(b).unwrap(),

@@ -11,6 +11,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use hrms_core::auth::{Actor, Permission};
 use hrms_core::ids::new_id;
+use hrms_core::notifications::NewNotification;
 use hrms_core::pay_periods::{PayPeriod, PeriodStatus};
 use hrms_core::timesheets::*;
 use hrms_core::{Error, FieldError, Result};
@@ -21,7 +22,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::audit;
 use crate::db::{Tx, db_err, now};
-use crate::notifications::notify_permission_holders;
+use crate::notifications::{notify, notify_permission_holders};
 use crate::pay_periods;
 use crate::scopes;
 use crate::time_entries;
@@ -415,6 +416,24 @@ struct Change<'a> {
     notify_managers: bool,
     /// Submission only: refuse while the worker has an open entry on or before this date.
     open_entries_until: Option<NaiveDate>,
+    /// Tell the worker in-app (their user, if they have one): (kind, title, body).
+    worker_notice: Option<(&'a str, &'a str, String)>,
+}
+
+/// The active user linked to a worker, if any. Used for in-app notices to the worker.
+async fn worker_user_id(
+    conn: &mut SqliteConnection,
+    org: Uuid,
+    worker_id: Uuid,
+) -> Result<Option<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT id FROM users WHERE organization_id = ? AND worker_id = ? AND active = 1 LIMIT 1",
+    )
+    .bind(org)
+    .bind(worker_id)
+    .fetch_optional(conn)
+    .await
+    .map_err(db_err)
 }
 
 /// Saves a change in one transaction, guarded by the status it started from, with audit and events.
@@ -496,6 +515,23 @@ async fn commit(
         )
         .await?;
     }
+    if let Some((kind, title, body)) = change.worker_notice
+        && let Some(user_id) = worker_user_id(&mut tx, org, after.worker_id).await?
+    {
+        notify(
+            &mut tx,
+            NewNotification {
+                organization_id: org,
+                user_id: Some(user_id),
+                email_to: None,
+                kind: kind.into(),
+                title: title.into(),
+                body,
+                link: Some("/me/timesheet".into()),
+            },
+        )
+        .await?;
+    }
     if change.notify_managers {
         notify_permission_holders(
             &mut tx,
@@ -540,6 +576,7 @@ pub async fn submit(store: &Store, actor: &Actor, id: Uuid) -> Result<Timesheet>
             event: Some("timesheet.submitted"),
             notify_managers: true,
             open_entries_until: Some(period_end),
+            worker_notice: None,
         },
     )
     .await
@@ -549,6 +586,11 @@ pub async fn submit(store: &Store, actor: &Actor, id: Uuid) -> Result<Timesheet>
 pub async fn approve(store: &Store, actor: &Actor, id: Uuid) -> Result<Timesheet> {
     actor.require(Permission::TimeManage)?;
     let before = load(store, actor.organization_id, id).await?;
+    if actor.is_self(before.worker_id) {
+        return Err(Error::Forbidden(
+            "you cannot approve your own timesheet".into(),
+        ));
+    }
     ensure_in_scope(store, actor, before.worker_id).await?;
     let status = next_status(before.status, Action::Approve)?;
     let t = now();
@@ -567,6 +609,11 @@ pub async fn approve(store: &Store, actor: &Actor, id: Uuid) -> Result<Timesheet
             event: Some("timesheet.approved"),
             notify_managers: false,
             open_entries_until: None,
+            worker_notice: Some((
+                "timesheet.approved",
+                "Timesheet approved",
+                "Your timesheet was approved.".into(),
+            )),
         },
     )
     .await
@@ -579,6 +626,11 @@ pub async fn reject(store: &Store, actor: &Actor, id: Uuid, text: &str) -> Resul
         text: text.to_string(),
     })?;
     let before = load(store, actor.organization_id, id).await?;
+    if actor.is_self(before.worker_id) {
+        return Err(Error::Forbidden(
+            "you cannot reject your own timesheet".into(),
+        ));
+    }
     ensure_in_scope(store, actor, before.worker_id).await?;
     let status = next_status(before.status, Action::Reject)?;
     let t = now();
@@ -602,6 +654,18 @@ pub async fn reject(store: &Store, actor: &Actor, id: Uuid, text: &str) -> Resul
             event: None,
             notify_managers: false,
             open_entries_until: None,
+            worker_notice: Some((
+                "timesheet.rejected",
+                "Timesheet sent back",
+                format!(
+                    "Your timesheet was sent back to draft: {}",
+                    after
+                        .comments
+                        .last()
+                        .map(|c| c.text.as_str())
+                        .unwrap_or_default()
+                ),
+            )),
         },
     )
     .await
@@ -633,6 +697,7 @@ pub async fn comment(store: &Store, actor: &Actor, id: Uuid, text: &str) -> Resu
             event: None,
             notify_managers: false,
             open_entries_until: None,
+            worker_notice: None,
         },
     )
     .await
@@ -1164,6 +1229,67 @@ mod tests {
             bulk_approve(&store, &owner, &[]).await,
             Err(Error::Validation(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn cannot_approve_or_reject_your_own_timesheet() {
+        let (store, owner) = setup().await;
+        let f = fixture(&store, &owner).await;
+        // The worker's own user, also holding the manager role: TimeManage, but still the worker.
+        let mut me = f.employee.clone();
+        me.roles.push(AccessRole::Manager);
+        let p = pay_periods::period_for(&store, &owner, f.schedule, d(2026, 3, 5))
+            .await
+            .unwrap();
+        let ts = get_or_create(&store, &owner, f.worker, p.id)
+            .await
+            .unwrap()
+            .timesheet
+            .id;
+        submit(&store, &me, ts).await.unwrap();
+        assert!(matches!(
+            approve(&store, &me, ts).await,
+            Err(Error::Forbidden(m)) if m == "you cannot approve your own timesheet"
+        ));
+        assert!(matches!(
+            reject(&store, &me, ts, "Recheck").await,
+            Err(Error::Forbidden(m)) if m == "you cannot reject your own timesheet"
+        ));
+        // Another manager can approve it; the refused attempts changed nothing.
+        let ok = approve(&store, &owner, ts).await.unwrap();
+        assert_eq!(ok.status, TimesheetStatus::Approved);
+    }
+
+    #[tokio::test]
+    async fn approve_and_reject_notify_the_worker() {
+        let (store, owner) = setup().await;
+        let f = fixture(&store, &owner).await;
+        // The fixture's employee is the user linked to the worker.
+        let worker = f.employee.clone();
+        let p = pay_periods::period_for(&store, &owner, f.schedule, d(2026, 3, 5))
+            .await
+            .unwrap();
+        let ts = get_or_create(&store, &owner, f.worker, p.id)
+            .await
+            .unwrap()
+            .timesheet
+            .id;
+        submit(&store, &worker, ts).await.unwrap();
+        approve(&store, &owner, ts).await.unwrap();
+        reject(&store, &owner, ts, "Friday hours are wrong")
+            .await
+            .unwrap();
+
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT kind, link FROM notifications WHERE user_id = ? ORDER BY created_at",
+        )
+        .bind(worker.user_id)
+        .fetch_all(&store.pool)
+        .await
+        .unwrap();
+        let kinds: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(kinds, ["timesheet.approved", "timesheet.rejected"]);
+        assert!(rows.iter().all(|r| r.1.as_deref() == Some("/me/timesheet")));
     }
 
     #[tokio::test]

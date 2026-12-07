@@ -489,6 +489,11 @@ pub async fn approve_time_off_request(
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
     let mut req = load_request(&mut tx, org, id).await?;
+    if actor.is_self(req.worker_id) {
+        return Err(Error::Forbidden(
+            "you cannot approve your own time-off request".into(),
+        ));
+    }
     scopes::require_in_scope(&mut tx, actor, req.worker_id).await?;
     if req.status != RequestStatus::Pending {
         return Err(Error::Conflict(format!(
@@ -593,6 +598,11 @@ pub async fn deny_time_off_request(
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
     let mut req = load_request(&mut tx, org, id).await?;
+    if actor.is_self(req.worker_id) {
+        return Err(Error::Forbidden(
+            "you cannot deny your own time-off request".into(),
+        ));
+    }
     scopes::require_in_scope(&mut tx, actor, req.worker_id).await?;
     if req.status != RequestStatus::Pending {
         return Err(Error::Conflict(format!(
@@ -600,6 +610,7 @@ pub async fn deny_time_off_request(
             req.status.as_str()
         )));
     }
+    let worker = load_worker(&mut tx, org, req.worker_id).await?;
     let before = req.clone();
     let t = now();
     req.status = RequestStatus::Denied;
@@ -618,6 +629,26 @@ pub async fn deny_time_off_request(
         Some(&req),
     )
     .await?;
+    if let Some(user_id) = worker.user_id {
+        notify(
+            &mut tx,
+            NewNotification {
+                organization_id: org,
+                user_id: Some(user_id),
+                email_to: None,
+                kind: "time_off.denied".into(),
+                title: "Time off denied".into(),
+                body: format!(
+                    "Your time-off request from {} to {} was denied: {}",
+                    req.start_date,
+                    req.end_date,
+                    req.decision_note.as_deref().unwrap_or_default()
+                ),
+                link: Some("/me/time-off".into()),
+            },
+        )
+        .await?;
+    }
     tx.commit().await.map_err(db_err)?;
     Ok(req)
 }
@@ -632,7 +663,7 @@ pub async fn cancel_time_off_request(
 ) -> Result<TimeOffRequest> {
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
-    let mut req = load_request(&mut tx, org, id).await?;
+    let req = load_request(&mut tx, org, id).await?;
     let approver = actor.has(Permission::TimeOffApprove);
     if !approver && !actor.is_self(req.worker_id) {
         return Err(Error::Forbidden(Permission::TimeOffApprove.as_str().into()));
@@ -653,11 +684,24 @@ pub async fn cancel_time_off_request(
             )));
         }
     }
+    let req = cancel_in_tx(&mut tx, actor, req).await?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(req)
+}
+
+/// Writes a cancellation inside the caller's transaction: an approved request first has its usage
+/// reversed (for a balance-tracking type), then it is set cancelled and audited. The caller checks
+/// permission and status.
+async fn cancel_in_tx(
+    tx: &mut Tx,
+    actor: &Actor,
+    mut req: TimeOffRequest,
+) -> Result<TimeOffRequest> {
     if req.status == RequestStatus::Approved {
-        let ty = load_type(&mut tx, org, req.type_id).await?;
+        let ty = load_type(tx, actor.organization_id, req.type_id).await?;
         if ty.tracks_balance {
             for day in req.days.clone() {
-                post_reversal(&mut tx, actor, &req, day).await?;
+                post_reversal(tx, actor, &req, day).await?;
             }
         }
     }
@@ -667,19 +711,38 @@ pub async fn cancel_time_off_request(
     req.decided_by = Some(actor.user_id);
     req.decided_at = Some(t);
     req.updated_at = t;
-    write_status(&mut tx, &req).await?;
-    audit::record(
-        &mut tx,
-        actor,
-        "cancel",
-        REQ,
-        req.id,
-        Some(&before),
-        Some(&req),
-    )
-    .await?;
-    tx.commit().await.map_err(db_err)?;
+    write_status(tx, &req).await?;
+    audit::record(tx, actor, "cancel", REQ, req.id, Some(&before), Some(&req)).await?;
     Ok(req)
+}
+
+/// Cancels the worker's approved time-off requests that start after `last_day`, inside the caller's
+/// transaction (used when an offboarding starts). Each one is cancelled the same way an approver's
+/// cancel does, so its usage is reversed and the hours return to the balance. Returns how many were
+/// cancelled. The caller checks permission.
+pub async fn cancel_approved_after_in_tx(
+    tx: &mut Tx,
+    actor: &Actor,
+    worker_id: Uuid,
+    last_day: NaiveDate,
+) -> Result<usize> {
+    let org = actor.organization_id;
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM time_off_requests
+         WHERE organization_id = ? AND worker_id = ? AND status = 'approved' AND start_date > ?
+         ORDER BY start_date, id",
+    )
+    .bind(org)
+    .bind(worker_id)
+    .bind(last_day)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db_err)?;
+    for id in &ids {
+        let req = load_request(tx, org, *id).await?;
+        cancel_in_tx(tx, actor, req).await?;
+    }
+    Ok(ids.len())
 }
 
 /// Pending and approved requests overlapping `from..=to`, for the team view. `location_id` keeps
@@ -1192,6 +1255,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn approvers_cannot_approve_or_deny_their_own_time_off() {
+        let f = fixture().await;
+        let w = worker(&f, None).await;
+        grant(&f, w, 960).await;
+        // The worker's own user, with an approver role: holds the permission but is still the worker.
+        let boss = self_actor(&f, w, &[AccessRole::Manager]).await;
+        let r = request(&f, &boss, w, f.vacation, vec![part(d(2030, 7, 1), 60)])
+            .await
+            .unwrap()
+            .request;
+        assert!(matches!(
+            approve_time_off_request(&f.store, &boss, r.id, approve_opts()).await,
+            Err(Error::Forbidden(m)) if m == "you cannot approve your own time-off request"
+        ));
+        assert!(matches!(
+            deny_time_off_request(
+                &f.store,
+                &boss,
+                r.id,
+                DenyTimeOffRequest { note: "No".into() }
+            )
+            .await,
+            Err(Error::Forbidden(m)) if m == "you cannot deny your own time-off request"
+        ));
+        // Someone else can still decide it, and nothing was changed by the refused attempts.
+        let ap = approve_time_off_request(&f.store, &f.owner, r.id, approve_opts())
+            .await
+            .unwrap();
+        assert_eq!(ap.status, RequestStatus::Approved);
+    }
+
+    #[tokio::test]
     async fn approve_posts_usage_notifies_and_emits() {
         let f = fixture().await;
         let w = worker(&f, None).await;
@@ -1362,6 +1457,15 @@ mod tests {
         .unwrap();
         assert_eq!(denied.status, RequestStatus::Denied);
         assert_eq!(denied.decision_note.as_deref(), Some("Team offsite"));
+        // The worker's user gets an in-app notification that links to their time-off page.
+        let (kind, link): (String, Option<String>) =
+            sqlx::query_as("SELECT kind, link FROM notifications WHERE user_id = ?")
+                .bind(me.user_id)
+                .fetch_one(&f.store.pool)
+                .await
+                .unwrap();
+        assert_eq!(kind, "time_off.denied");
+        assert_eq!(link.as_deref(), Some("/me/time-off"));
         assert!(matches!(
             approve_time_off_request(&f.store, &f.owner, r.id, approve_opts()).await,
             Err(Error::Conflict(_))

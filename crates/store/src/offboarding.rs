@@ -10,6 +10,7 @@ use hrms_core::auth::{Actor, Permission};
 use hrms_core::ids::new_id;
 use hrms_core::offboarding::*;
 use hrms_core::personnel_actions::{ActionType, NewPersonnelAction};
+use hrms_core::validate::Validator;
 use hrms_core::workers::{EmploymentChange, Worker, WorkerStatus};
 use hrms_core::{Error, FieldError, Result};
 use serde_json::json;
@@ -22,6 +23,7 @@ use crate::db::{Tx, db_err, now};
 use crate::organization;
 use crate::personnel_actions;
 use crate::scopes;
+use crate::time_off_requests;
 use crate::webhooks::emit;
 use crate::workers;
 
@@ -470,6 +472,8 @@ pub async fn start_offboarding(
     }
     release_future_shifts(&mut tx, org, worker_id, input.last_day).await?;
     cancel_future_time_off(&mut tx, org, worker_id, input.last_day).await?;
+    time_off_requests::cancel_approved_after_in_tx(&mut tx, actor, worker_id, input.last_day)
+        .await?;
     insert_offboarding(&mut tx, &offboarding).await?;
     for t in &tasks {
         insert_task(&mut tx, org, t).await?;
@@ -497,6 +501,113 @@ pub async fn start_offboarding(
     .await?;
     tx.commit().await.map_err(db_err)?;
     Ok(detail)
+}
+
+/// Cancels an open offboarding (OFF-6). Needs `OffboardingManage`, and only a person may do it.
+/// Sets the offboarding cancelled and waives its open tasks with `reason`; each waived task is audited.
+/// Released shifts are not restored. Refused with `Conflict` unless the offboarding is open.
+///
+/// The linked termination personnel action is left as it is: personnel actions have no cancel helper
+/// that runs inside another transaction, and the offboarding does not own that action's status.
+pub async fn cancel_offboarding(
+    store: &Store,
+    actor: &Actor,
+    id: Uuid,
+    reason: String,
+) -> Result<OffboardingDetail> {
+    actor.require(Permission::OffboardingManage)?;
+    if !actor.is_human() {
+        return Err(Error::Forbidden(
+            "only a person can cancel an offboarding".into(),
+        ));
+    }
+    let mut v = Validator::new();
+    v.required("reason", &reason, 1000);
+    v.finish()?;
+    let reason = reason.trim().to_string();
+    let org = actor.organization_id;
+    {
+        let mut conn = store.pool.acquire().await.map_err(db_err)?;
+        let off = load_offboarding(&mut conn, org, id).await?;
+        scopes::require_in_scope(&mut conn, actor, off.worker_id).await?;
+    }
+
+    let t = now();
+    let mut tx: Tx = store.begin().await?;
+    let before = load_offboarding(&mut tx, org, id).await?;
+    if before.status != OffboardingStatus::Open {
+        return Err(Error::Conflict(format!(
+            "offboarding is {}, cannot be cancelled",
+            before.status.as_str()
+        )));
+    }
+    let after = Offboarding {
+        status: OffboardingStatus::Cancelled,
+        ..before.clone()
+    };
+    sqlx::query(
+        "UPDATE offboardings SET status = 'cancelled' WHERE organization_id = ? AND id = ?",
+    )
+    .bind(org)
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_err)?;
+    audit::record(
+        &mut tx,
+        actor,
+        "cancel",
+        OFFBOARDING,
+        id,
+        Some(&before),
+        Some(&after),
+    )
+    .await?;
+    let open_tasks = load_tasks(&mut tx, org, id).await?;
+    for task in open_tasks
+        .into_iter()
+        .filter(|task| task.status == TaskStatus::Open)
+    {
+        let before_task = task.clone();
+        let after_task = OffboardingTask {
+            status: TaskStatus::Waived,
+            note: Some(reason.clone()),
+            completed_by: Some(actor.user_id),
+            completed_at: Some(t),
+            ..task
+        };
+        sqlx::query(
+            "UPDATE offboarding_tasks SET status = ?, note = ?, completed_by = ?, completed_at = ?
+             WHERE organization_id = ? AND id = ?",
+        )
+        .bind(after_task.status.as_str())
+        .bind(&after_task.note)
+        .bind(after_task.completed_by)
+        .bind(after_task.completed_at)
+        .bind(org)
+        .bind(after_task.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        audit::record(
+            &mut tx,
+            actor,
+            "update",
+            TASK,
+            after_task.id,
+            Some(&before_task),
+            Some(&after_task),
+        )
+        .await?;
+    }
+    tx.commit().await.map_err(db_err)?;
+
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    let tasks = load_tasks(&mut conn, org, id).await?;
+    Ok(OffboardingDetail {
+        offboarding: after,
+        tasks,
+    })
 }
 
 /// All offboardings of one worker, with every task (HR view). Needs `OffboardingManage` or `PersonnelActionsRead`.
@@ -1081,6 +1192,184 @@ mod tests {
         // A user not linked to any worker sees nothing.
         let nobody = actor_with(&store, &owner, &[AccessRole::Employee]).await;
         assert!(my_offboardings(&store, &nobody).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn start_cancels_approved_future_time_off_and_returns_the_hours() {
+        let (store, owner) = setup().await;
+        let w = active_worker(&store, &owner, "FL", WorkerType::Employee).await;
+        let org = owner.organization_id;
+        let ts = "2026-01-01T00:00:00Z";
+        let type_id = new_id();
+        sqlx::query(
+            "INSERT INTO time_off_types (id, organization_id, name, code, paid, tracks_balance, active, created_at, updated_at)
+             VALUES (?, ?, 'PTO', 'pto', 1, 1, 1, ?, ?)",
+        )
+        .bind(type_id)
+        .bind(org)
+        .bind(ts)
+        .bind(ts)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        // 960 minutes granted, and an approved request for two full days after the last day
+        // (the usage for those days is already in the ledger).
+        sqlx::query(
+            "INSERT INTO time_off_ledger (id, organization_id, worker_id, type_id, date, minutes, kind, reference, note, created_by, created_at)
+             VALUES (?, ?, ?, ?, '2026-01-01', 960, 'grant', NULL, NULL, ?, ?)",
+        )
+        .bind(new_id())
+        .bind(org)
+        .bind(w)
+        .bind(type_id)
+        .bind(owner.user_id)
+        .bind(ts)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let req = new_id();
+        sqlx::query(
+            "INSERT INTO time_off_requests (id, organization_id, worker_id, type_id, days, start_date, end_date,
+             total_minutes, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, '2026-03-11', '2026-03-12', 960, 'approved', ?, ?)",
+        )
+        .bind(req)
+        .bind(org)
+        .bind(w)
+        .bind(type_id)
+        .bind(r#"[{"date":"2026-03-11","minutes":480},{"date":"2026-03-12","minutes":480}]"#)
+        .bind(ts)
+        .bind(ts)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        for day in ["2026-03-11", "2026-03-12"] {
+            sqlx::query(
+                "INSERT INTO time_off_ledger (id, organization_id, worker_id, type_id, date, minutes, kind, reference, note, created_by, created_at)
+                 VALUES (?, ?, ?, ?, ?, -480, 'used', ?, NULL, ?, ?)",
+            )
+            .bind(new_id())
+            .bind(org)
+            .bind(w)
+            .bind(type_id)
+            .bind(day)
+            .bind(req.to_string())
+            .bind(owner.user_id)
+            .bind(ts)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        }
+        let balance = |store: &crate::Store| {
+            let pool = store.pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT COALESCE(SUM(minutes), 0) FROM time_off_ledger WHERE organization_id = ? AND worker_id = ? AND type_id = ?",
+                )
+                .bind(org)
+                .bind(w)
+                .bind(type_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        assert_eq!(balance(&store).await, 0);
+
+        start_offboarding(&store, &owner, w, start_input("2026-03-10"))
+            .await
+            .unwrap();
+
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM time_off_requests WHERE id = ?")
+                .bind(req)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(status, "cancelled");
+        // The usage came back through reversal entries, so the balance is the granted 960 again.
+        assert_eq!(balance(&store).await, 960);
+        let reversals: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM time_off_ledger WHERE reference = ? AND kind = 'adjustment'",
+        )
+        .bind(format!("request:{req}:cancel"))
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(reversals, 2);
+    }
+
+    #[tokio::test]
+    async fn cancel_waives_open_tasks_and_is_refused_when_not_open() {
+        let (store, owner) = setup().await;
+        let w = active_worker(&store, &owner, "FL", WorkerType::Employee).await;
+        let detail = start_offboarding(&store, &owner, w, start_input("2026-03-10"))
+            .await
+            .unwrap();
+        let id = detail.offboarding.id;
+        let done = complete_task(&store, &owner, detail.tasks[0].id)
+            .await
+            .unwrap();
+
+        // Only a person may cancel; a manager may not; an empty reason is refused.
+        let agent = Actor {
+            actor_type: hrms_core::auth::ActorType::Agent,
+            ..owner.clone()
+        };
+        assert!(matches!(
+            cancel_offboarding(&store, &agent, id, "Rescinded".into()).await,
+            Err(Error::Forbidden(_))
+        ));
+        let manager = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        assert!(matches!(
+            cancel_offboarding(&store, &manager, id, "Rescinded".into()).await,
+            Err(Error::Forbidden(_))
+        ));
+        assert!(matches!(
+            cancel_offboarding(&store, &owner, id, "  ".into()).await,
+            Err(Error::Validation(_))
+        ));
+
+        let cancelled = cancel_offboarding(&store, &owner, id, "  Offer rescinded ".into())
+            .await
+            .unwrap();
+        assert_eq!(cancelled.offboarding.status, OffboardingStatus::Cancelled);
+        assert_eq!(cancelled.offboarding.completed_at, None);
+        let finished = cancelled.tasks.iter().find(|t| t.id == done.id).unwrap();
+        assert_eq!(finished.status, TaskStatus::Done);
+        let waived: Vec<_> = cancelled
+            .tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Waived)
+            .collect();
+        assert_eq!(waived.len(), detail.tasks.len() - 1);
+        assert!(
+            waived
+                .iter()
+                .all(|t| t.note.as_deref() == Some("Offer rescinded"))
+        );
+        assert!(cancelled.tasks.iter().all(|t| t.status != TaskStatus::Open));
+
+        // Audited: one cancel for the offboarding, one update per waived task.
+        let cancels: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'cancel' AND entity_type = 'offboarding' AND entity_id = ?",
+        )
+        .bind(id)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(cancels, 1);
+
+        // Not open any more: a second cancel is a conflict, and nothing else changes.
+        assert!(matches!(
+            cancel_offboarding(&store, &owner, id, "Again".into()).await,
+            Err(Error::Conflict(_))
+        ));
+        let after = get_worker_offboardings(&store, &owner, w)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(after.offboarding.status, OffboardingStatus::Cancelled);
     }
 
     #[tokio::test]

@@ -439,8 +439,18 @@ pub async fn update_work_location(
     actor.require(Permission::OrgWrite)?;
     validate_update_work_location(&input)?;
     let before = get_work_location(store, actor, id).await?;
-    // The location's legal employer must be active (WP-113).
-    require_active_employer(&get_legal_employer(store, actor, before.legal_employer_id).await?)?;
+    // The location's legal employer must be active (WP-113). The one exception: a change
+    // whose only effect is deactivating the location (WP-515) is allowed, so a location
+    // under a closed employer can still be retired.
+    let only_deactivates = input.active == Some(false)
+        && input.name.is_none()
+        && input.address.is_none()
+        && input.time_zone.is_none();
+    if !only_deactivates {
+        require_active_employer(
+            &get_legal_employer(store, actor, before.legal_employer_id).await?,
+        )?;
+    }
     let mut after = before.clone();
     if let Some(name) = input.name {
         after.name = name.trim().to_string();
@@ -655,6 +665,37 @@ mod tests {
             .await,
             Err(Error::Validation(_))
         ));
+        // Reactivating, or deactivating together with another change, is still refused.
+        for refused in [
+            UpdateWorkLocation {
+                active: Some(true),
+                ..Default::default()
+            },
+            UpdateWorkLocation {
+                name: Some("Renamed".into()),
+                active: Some(false),
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                update_work_location(&store, &owner, l.id, refused).await,
+                Err(Error::Validation(_))
+            ));
+        }
+        // The only change being `active: false` is allowed, and it is audited as usual.
+        let retired = update_work_location(
+            &store,
+            &owner,
+            l.id,
+            UpdateWorkLocation {
+                active: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!retired.active);
+        assert_eq!(retired.name, "HQ");
     }
 
     #[tokio::test]

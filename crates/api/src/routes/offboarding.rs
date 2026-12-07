@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppState> {
         .route("/offboarding", get(list))
         .route("/offboarding-tasks/{id}/complete", post(complete_task))
         .route("/offboarding-tasks/{id}/waive", post(waive_task))
+        .route("/offboardings/{id}/cancel", post(cancel))
         .route("/me/offboarding", get(my_offboarding))
 }
 
@@ -80,6 +81,23 @@ async fn waive_task(
     Json(i): Json<WaiveTask>,
 ) -> Out<OffboardingTask> {
     Ok(axum::Json(store::waive_task(&s.store, &a, id, i).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CancelBody {
+    reason: String,
+}
+
+async fn cancel(
+    State(s): State<AppState>,
+    Auth(a): Auth,
+    Path(id): Path<Uuid>,
+    Json(body): Json<CancelBody>,
+) -> Out<OffboardingDetail> {
+    Ok(axum::Json(
+        store::cancel_offboarding(&s.store, &a, id, body.reason).await?,
+    ))
 }
 
 async fn my_offboarding(State(s): State<AppState>, Auth(a): Auth) -> Out<Vec<WorkerOffboarding>> {
@@ -232,6 +250,53 @@ mod tests {
             )
             .await;
         assert_eq!(s, 403);
+    }
+
+    #[tokio::test]
+    async fn cancel_over_http() {
+        let app = TestApp::new().await;
+        let w = hire(&app, "FL").await;
+        let (s, body) = app
+            .post(&format!("/api/v1/workers/{w}/offboarding"), start_body())
+            .await;
+        assert_eq!(s, 201, "{body}");
+        let id = body["id"].as_str().unwrap().to_string();
+        let path = format!("/api/v1/offboardings/{id}/cancel");
+
+        let (s, body) = app.post(&path, json!({ "reason": "  " })).await;
+        assert_eq!(s, 422, "{body}");
+        let (s, body) = app
+            .post(&path, json!({ "reason": "Rescinded", "extra": 1 }))
+            .await;
+        assert_eq!(s, 422, "{body}");
+
+        let manager = app.token_for(&["manager"]).await;
+        let (s, body) = app
+            .request(
+                axum::http::Method::POST,
+                &path,
+                &manager,
+                Some(json!({ "reason": "Rescinded" })),
+            )
+            .await;
+        assert_eq!(s, 403, "{body}");
+
+        let (s, body) = app.post(&path, json!({ "reason": "Rescinded" })).await;
+        assert_eq!(s, 200, "{body}");
+        assert_eq!(body["status"], "cancelled");
+        let waived = body["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["status"] == "waived")
+            .count();
+        assert!(waived > 0);
+
+        let (s, body) = app.post(&path, json!({ "reason": "Again" })).await;
+        assert_eq!(s, 409, "{body}");
+        let (s, body) = app.get("/api/v1/offboarding?status=cancelled").await;
+        assert_eq!(s, 200);
+        assert_eq!(body.as_array().unwrap().len(), 1);
     }
 
     #[tokio::test]

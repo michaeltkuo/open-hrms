@@ -1,8 +1,18 @@
 /** Login accounts: list, create, and send invites. Built by WP-214. */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, get, post } from "../lib/api";
-import type { AccessRole, Invite, NewUserAccount, UserAccount, Worker } from "../lib/types";
+import { ApiError, api, get, post } from "../lib/api";
+import type {
+  AccessRole,
+  CurrentUser,
+  Department,
+  Invite,
+  LegalEmployer,
+  NewUserAccount,
+  UserAccount,
+  Worker,
+  WorkLocation,
+} from "../lib/types";
 import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
 
 const ACCESS_ROLES: AccessRole[] = [
@@ -24,6 +34,8 @@ export function UsersPage() {
   const workers = useQuery({ queryKey: ["workers"], queryFn: () => get<Worker[]>("/workers") });
   const [form, setForm] = useState<NewUserAccount>(emptyForm);
   const [notice, setNotice] = useState<string | null>(null);
+  const me = useQuery({ queryKey: ["me"], queryFn: () => get<CurrentUser>("/me") });
+  const isOwner = me.data?.roles.includes("owner") ?? false;
 
   const create = useMutation({
     mutationFn: () => post<UserAccount>("/users", form),
@@ -78,6 +90,8 @@ export function UsersPage() {
         ]}
       />
 
+      {isOwner && <ManagerScopes users={users.data ?? []} />}
+
       <form
         className="card form"
         onSubmit={(e) => {
@@ -118,5 +132,136 @@ export function UsersPage() {
         </button>
       </form>
     </>
+  );
+}
+
+type ScopeKind = "department" | "work_location" | "legal_employer";
+
+/** A grant of extra workers to a manager (crates/core/src/scopes.rs UserScope). */
+interface UserScope {
+  id: string;
+  user_id: string;
+  kind: ScopeKind;
+  ref_id: string;
+  created_at: string;
+}
+
+const SCOPE_KINDS: { value: ScopeKind; label: string }[] = [
+  { value: "department", label: "Department" },
+  { value: "work_location", label: "Work location" },
+  { value: "legal_employer", label: "Legal employer" },
+];
+
+/** Owner only (UsersManage): the extra workers a manager sees, beyond their reports. */
+function ManagerScopes({ users }: { users: UserAccount[] }) {
+  const qc = useQueryClient();
+  const managers = users.filter((u) => u.roles.includes("manager"));
+  const [userId, setUserId] = useState("");
+  const [kind, setKind] = useState<ScopeKind>("department");
+  const [refId, setRefId] = useState("");
+  const departments = useQuery({ queryKey: ["departments"], queryFn: () => get<Department[]>("/departments") });
+  const locations = useQuery({ queryKey: ["work-locations"], queryFn: () => get<WorkLocation[]>("/work-locations") });
+  const employers = useQuery({ queryKey: ["legal-employers"], queryFn: () => get<LegalEmployer[]>("/legal-employers") });
+  const scopes = useQuery({
+    queryKey: ["user-scopes", userId],
+    queryFn: () => get<UserScope[]>(`/users/${userId}/scopes`),
+    enabled: userId !== "",
+  });
+  const options: { id: string; name: string }[] =
+    kind === "department" ? (departments.data ?? []) : kind === "work_location" ? (locations.data ?? []) : (employers.data ?? []);
+  const nameOf = (id: string) =>
+    [...(departments.data ?? []), ...(locations.data ?? []), ...(employers.data ?? [])].find((x) => x.id === id)?.name ??
+    "Unknown";
+  const kindLabel = (k: ScopeKind) => SCOPE_KINDS.find((x) => x.value === k)?.label ?? k;
+
+  const add = useMutation({
+    mutationFn: () => post<UserScope>(`/users/${userId}/scopes`, { kind, ref_id: refId }),
+    onSuccess: () => {
+      setRefId("");
+      qc.invalidateQueries({ queryKey: ["user-scopes", userId] });
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api<null>("DELETE", `/user-scopes/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["user-scopes", userId] }),
+  });
+
+  return (
+    <section className="card form">
+      <h2>Scope</h2>
+      <ErrorBanner error={scopes.error ?? add.error ?? remove.error} />
+      <Field label="Manager">
+        <select
+          value={userId}
+          onChange={(e) => {
+            setUserId(e.target.value);
+            setRefId("");
+          }}
+        >
+          <option value="">Choose a manager</option>
+          {managers.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.display_name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {userId !== "" && (
+        <>
+          <Table
+            rows={scopes.data ?? []}
+            empty="No extra scope yet."
+            columns={[
+              { header: "Kind", cell: (s) => kindLabel(s.kind) },
+              { header: "Name", cell: (s) => nameOf(s.ref_id) },
+              {
+                header: "",
+                cell: (s) => (
+                  <button className="link" onClick={() => remove.mutate(s.id)} disabled={remove.isPending}>
+                    Remove
+                  </button>
+                ),
+              },
+            ]}
+          />
+          <p className="muted">Managers see their reports plus these.</p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              add.mutate();
+            }}
+          >
+            <Field label="Kind">
+              <select
+                value={kind}
+                onChange={(e) => {
+                  setKind(e.target.value as ScopeKind);
+                  setRefId("");
+                }}
+              >
+                {SCOPE_KINDS.map((k) => (
+                  <option key={k.value} value={k.value}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Name">
+              <select value={refId} onChange={(e) => setRefId(e.target.value)}>
+                <option value="">Choose one</option>
+                {options.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <button type="submit" disabled={refId === "" || add.isPending}>
+              Add scope
+            </button>
+          </form>
+        </>
+      )}
+    </section>
   );
 }
