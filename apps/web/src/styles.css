@@ -145,3 +145,11 @@ code.secret { display: block; word-break: break-all; background: #fafaf8; border
   .portal-more { columns: 1; }
   .portal-task-head h2 { font-size: 0.95rem; }
 }
+
+/* WP-215: templates, offers, onboarding, policies */
+.answers { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; font-size: 0.85rem; overflow-x: auto; }
+.button { display: inline-block; padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; text-decoration: none; }
+.card dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 12px; }
+.card dt { color: var(--muted); }
+.card dd { margin: 0; }
+.card fieldset.form { margin: 0; }
