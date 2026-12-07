@@ -297,3 +297,324 @@ async fn every_tool_works_against_the_real_api() {
     .await;
     assert_eq!(log.as_array().unwrap().len(), 2);
 }
+
+/// Calls an API route that has no MCP tool (setup and workflow steps), failing on any error.
+async fn raw(c: &ApiClient, method: reqwest::Method, path: &str, body: Option<Value>) -> Value {
+    c.send(method, path, &[], body.as_ref())
+        .await
+        .unwrap_or_else(|e| panic!("{path} failed: {e}"))
+}
+
+/// Creates the records every scheduling and time test needs: an employer, a location, a job
+/// role and a contractor. Returns their ids as (employer, location, role, worker).
+async fn base_records(c: &ApiClient) -> (String, String, String, String) {
+    let employer = tool(
+        c,
+        "create_legal_employer",
+        json!({ "name": "Studio LLC", "address": address() }),
+    )
+    .await;
+    let eid = employer["id"].as_str().unwrap().to_string();
+    let loc = tool(
+        c,
+        "create_work_location",
+        json!({ "legal_employer_id": eid, "name": "Orlando Studio", "address": address(),
+            "time_zone": "America/New_York" }),
+    )
+    .await;
+    let role = tool(
+        c,
+        "create_job_role",
+        json!({ "name": "Second Shooter", "default_pay_basis": "hourly", "eligibility": "both" }),
+    )
+    .await;
+    let worker = tool(
+        c,
+        "create_worker",
+        json!({ "legal_first_name": "Ana", "legal_last_name": "Lopez",
+            "worker_type": "contractor", "contractor_entity": "individual",
+            "legal_employer_id": eid, "home_location_id": loc["id"] }),
+    )
+    .await;
+    // Only active or onboarding workers can be assigned: hire the worker (the owner may approve).
+    let wid = worker["id"].as_str().unwrap();
+    let action = raw(
+        c,
+        reqwest::Method::POST,
+        "/personnel-actions",
+        Some(json!({ "worker_id": wid, "action_type": "hire",
+            "effective_date": "2026-01-05", "reason_code": "new_hire",
+            "change": { "status": "active", "start_date": "2026-01-05" } })),
+    )
+    .await;
+    let action_id = action["id"].as_str().unwrap();
+    raw(
+        c,
+        reqwest::Method::POST,
+        &format!("/personnel-actions/{action_id}/approve"),
+        Some(json!({})),
+    )
+    .await;
+    (
+        eid,
+        loc["id"].as_str().unwrap().to_string(),
+        role["id"].as_str().unwrap().to_string(),
+        worker["id"].as_str().unwrap().to_string(),
+    )
+}
+
+/// WP-301..303: events, shifts, publishing, assignment, offers and shift requests.
+#[tokio::test]
+async fn scheduling_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (_eid, loc, role, worker) = base_records(&c).await;
+
+    // Shifts must be in the future: offers to a started shift are refused.
+    let event = tool(
+        &c,
+        "create_event",
+        json!({ "name": "Smith Wedding", "location_id": loc, "starts_on": "2027-06-12",
+            "ends_on": "2027-06-13", "notes": "Outdoor ceremony" }),
+    )
+    .await;
+    let event_id = event["id"].as_str().unwrap().to_string();
+    assert_eq!(event["name"], "Smith Wedding");
+
+    let updated = tool(
+        &c,
+        "update_event",
+        json!({ "id": event_id, "name": "Smith-Jones Wedding", "status": "confirmed", "notes": null }),
+    )
+    .await;
+    assert_eq!(updated["name"], "Smith-Jones Wedding");
+    assert_eq!(updated["status"], "confirmed");
+    assert!(updated["notes"].is_null());
+
+    assert_eq!(
+        tool(&c, "get_event", json!({ "id": event_id })).await["id"],
+        event["id"]
+    );
+    assert_eq!(
+        tool(
+            &c,
+            "list_events",
+            json!({ "from": "2027-06-01", "to": "2027-06-30" })
+        )
+        .await
+        .as_array()
+        .unwrap()
+        .len(),
+        1
+    );
+
+    let shift = tool(
+        &c,
+        "create_shift",
+        json!({ "event_id": event_id, "location_id": loc, "role_id": role,
+            "starts_at": "2027-06-12T14:00:00Z", "ends_at": "2027-06-12T22:00:00Z",
+            "unpaid_break_minutes": 30, "headcount": 2, "fill_method": "assign" }),
+    )
+    .await;
+    let shift_id = shift["id"].as_str().unwrap().to_string();
+    let shift = tool(
+        &c,
+        "update_shift",
+        json!({ "id": shift_id, "headcount": 3, "notes": "Bring the second kit" }),
+    )
+    .await;
+    assert_eq!(shift["headcount"], 3);
+
+    let published = tool(&c, "publish_shifts", json!({ "ids": [shift_id] })).await;
+    assert_eq!(published.as_array().unwrap().len(), 1, "{published}");
+
+    let assigned = tool(
+        &c,
+        "assign_shift",
+        json!({ "id": shift_id, "worker_id": worker }),
+    )
+    .await;
+    assert_eq!(assigned["worker_id"], worker, "{assigned}");
+    assert_eq!(
+        tool(
+            &c,
+            "list_shifts",
+            json!({ "from": "2027-06-01", "to": "2027-06-30", "event_id": event_id,
+                "worker_id": worker })
+        )
+        .await
+        .as_array()
+        .unwrap()
+        .len(),
+        1
+    );
+    tool(
+        &c,
+        "unassign_shift",
+        json!({ "id": shift_id, "worker_id": worker }),
+    )
+    .await;
+    assert!(
+        tool(&c, "list_shifts", json!({ "worker_id": worker }))
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // An offer needs a current pay agreement that covers the role, which no tool creates yet, so
+    // the API refuses this worker. The tool must pass that refusal back as a readable tool error.
+    let replies = exchange(
+        &c,
+        &[call(
+            7,
+            "offer_shift",
+            json!({ "id": shift_id, "worker_ids": [worker] }),
+        )],
+    )
+    .await;
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+    assert!(
+        text_of(&replies[0]).contains("not qualified"),
+        "{}",
+        text_of(&replies[0])
+    );
+
+    assert!(
+        tool(&c, "list_shift_requests", json!({ "status": "pending" }))
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// WP-301, 305, 306, 308: pay periods, time entries, timesheets and work logs.
+#[tokio::test]
+async fn time_and_pay_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (eid, _loc, role, worker) = base_records(&c).await;
+
+    let schedule = raw(
+        &c,
+        reqwest::Method::POST,
+        "/pay-schedules",
+        Some(
+            json!({ "legal_employer_id": eid, "name": "Weekly", "frequency": "weekly",
+            "anchor_start": "2026-01-05", "pay_day_offset_days": 5 }),
+        ),
+    )
+    .await;
+    let schedule_id = schedule["id"].as_str().unwrap().to_string();
+    // Periods are generated from about today onward, so use a window that reaches the present.
+    raw(
+        &c,
+        reqwest::Method::POST,
+        &format!("/pay-schedules/{schedule_id}/periods"),
+        Some(json!({ "through": "2030-12-31" })),
+    )
+    .await;
+    let periods = tool(
+        &c,
+        "list_pay_periods",
+        json!({ "schedule_id": schedule_id, "from": "2029-12-01", "to": "2030-11-30" }),
+    )
+    .await;
+    let period_id = periods[0]["id"].as_str().unwrap().to_string();
+
+    let entry = tool(
+        &c,
+        "create_time_entry",
+        json!({ "worker_id": worker, "role_id": role,
+            "clock_in": "2026-01-06T09:00:00Z", "clock_out": "2026-01-06T17:00:00Z",
+            "breaks": [{ "start": "2026-01-06T12:00:00Z", "end": "2026-01-06T12:30:00Z", "paid": false }],
+            "reason": "Forgot to clock in; confirmed by manager" }),
+    )
+    .await;
+    assert_eq!(entry["entry"]["worker_id"], worker, "{entry}");
+    assert_eq!(entry["worked_minutes"], 450, "{entry}");
+    assert_eq!(
+        tool(
+            &c,
+            "list_time_entries",
+            json!({ "worker_id": worker, "from": "2026-01-01", "to": "2026-01-31" })
+        )
+        .await
+        .as_array()
+        .unwrap()
+        .len(),
+        1
+    );
+
+    // A missed punch without a reason is refused as a tool error, not sent to the API.
+    let replies = exchange(
+        &c,
+        &[call(
+            9,
+            "create_time_entry",
+            json!({ "worker_id": worker, "role_id": role,
+                "clock_in": "2026-01-07T09:00:00Z", "clock_out": "2026-01-07T17:00:00Z" }),
+        )],
+    )
+    .await;
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+
+    // A timesheet is created on first read, then submitted through the API, then approved by the tool.
+    let sheet = raw(
+        &c,
+        reqwest::Method::GET,
+        &format!("/workers/{worker}/timesheets/{period_id}"),
+        None,
+    )
+    .await;
+    let sheet_id = sheet["timesheet"]["id"].as_str().unwrap().to_string();
+    raw(
+        &c,
+        reqwest::Method::POST,
+        &format!("/timesheets/{sheet_id}/submit"),
+        None,
+    )
+    .await;
+    let submitted = tool(
+        &c,
+        "list_timesheets",
+        json!({ "period_id": period_id, "status": "submitted" }),
+    )
+    .await;
+    assert_eq!(submitted.as_array().unwrap().len(), 1, "{submitted}");
+    let approved = tool(&c, "approve_timesheet", json!({ "id": sheet_id })).await;
+    assert_eq!(approved["status"], "approved", "{approved}");
+
+    // A work log is submitted through the API, then listed and approved by the tool.
+    let log = raw(
+        &c,
+        reqwest::Method::POST,
+        "/work-logs",
+        Some(
+            json!({ "worker_id": worker, "work_date": "2026-01-07", "role_id": role,
+            "description": "Edited 40 photos", "quantity": 40 }),
+        ),
+    )
+    .await;
+    let log_id = log["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        tool(
+            &c,
+            "list_work_logs",
+            json!({ "status": "submitted", "worker_id": worker })
+        )
+        .await
+        .as_array()
+        .unwrap()
+        .len(),
+        1
+    );
+    let decided = tool(
+        &c,
+        "approve_work_log",
+        json!({ "id": log_id, "note": "Checked against the gallery" }),
+    )
+    .await;
+    assert_eq!(decided["status"], "approved", "{decided}");
+}
