@@ -341,3 +341,267 @@ export interface UpdateWorkLocation {
   time_zone?: string;
   active?: boolean;
 }
+
+// ---- WP-313: worker portal (shifts, shift board, clock, timesheet, work logs). Mirrors the JSON of
+// GET /me, GET /me/shifts, GET /me/board, GET /shift-requests, GET /shift-swaps, GET /me/clock,
+// GET /time-entries, GET /me/timesheet, GET /me/work-logs and their action endpoints. ----
+
+/** Whole minutes (crates/core/src/time.rs `Minutes`, serialized as a plain number). */
+export type Minutes = number;
+
+/** GET /me: the signed-in user. `worker_id` is null for users with no worker record. */
+export interface SessionUser {
+  id: Uuid;
+  organization_id: Uuid;
+  email: string;
+  display_name: string;
+  worker_id: Uuid | null;
+  roles: string[];
+  active: boolean;
+  created_at: string;
+}
+
+/** Pay override on a shift (crates/core/src/agreements.rs `PayLineInput`). */
+export interface ShiftPayLineInput {
+  role_id: Uuid | null;
+  basis: PayBasis | "per_unit" | "commission";
+  amount: Cents;
+  unit_label: string | null;
+  commission_bps: number | null;
+  commission_base: "booked" | "collected" | null;
+  draw: Cents | null;
+  overtime_eligible: boolean;
+  description: string | null;
+}
+
+export type ShiftFillMethod = "assign" | "claim" | "request";
+export type ShiftStatus = "draft" | "published" | "cancelled";
+
+/** A scheduled slot (GET /me/shifts items). Times are RFC 3339 UTC strings. */
+export interface Shift {
+  id: Uuid;
+  organization_id: Uuid;
+  event_id: Uuid | null;
+  location_id: Uuid;
+  role_id: Uuid;
+  starts_at: string;
+  ends_at: string;
+  unpaid_break_minutes: number;
+  headcount: number;
+  fill_method: ShiftFillMethod;
+  pay_override: ShiftPayLineInput | null;
+  notes: string | null;
+  status: ShiftStatus;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type BoardAction = "claim" | "request" | "take";
+
+/** One entry on GET /me/board: a shift plus what this worker can do with it. */
+export interface BoardItem extends Shift {
+  action: BoardAction;
+  /** Slots open for this worker to take. For a dropped shift, the dropper's slot counts as open. */
+  open_slots: number;
+  /** Set when `action` is `take`: the drop to pass to POST /shift-drops/{id}/take. */
+  drop_id: Uuid | null;
+}
+
+export type AssignmentStatus = "assigned" | "offered" | "declined" | "dropped" | "removed";
+
+export interface Assignment {
+  id: Uuid;
+  organization_id: Uuid;
+  shift_id: Uuid;
+  worker_id: Uuid;
+  status: AssignmentStatus;
+  assigned_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ShiftRequestStatus = "pending" | "approved" | "declined" | "withdrawn";
+
+/** A worker's request for a `request`-fill shift (GET /shift-requests). */
+export interface ShiftRequest {
+  id: Uuid;
+  organization_id: Uuid;
+  shift_id: Uuid;
+  worker_id: Uuid;
+  status: ShiftRequestStatus;
+  decided_by: Uuid | null;
+  decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ShiftDropStatus = "open" | "taken" | "cancelled";
+
+/** A worker's offer to give up an assigned shift (returned by POST /shifts/{id}/drop). */
+export interface ShiftDrop {
+  id: Uuid;
+  organization_id: Uuid;
+  shift_id: Uuid;
+  worker_id: Uuid;
+  status: ShiftDropStatus;
+  taken_by_worker_id: Uuid | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ShiftSwapStatus = "proposed" | "accepted" | "completed" | "cancelled";
+
+/** An exchange of two assigned shifts (GET /shift-swaps). */
+export interface ShiftSwap {
+  id: Uuid;
+  organization_id: Uuid;
+  requester_shift_id: Uuid;
+  requester_worker_id: Uuid;
+  target_shift_id: Uuid;
+  target_worker_id: Uuid;
+  status: ShiftSwapStatus;
+  decided_by: Uuid | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Body of POST /shift-swaps. */
+export interface ShiftSwapInput {
+  my_shift_id: Uuid;
+  their_shift_id: Uuid;
+}
+
+/** A meal or rest break inside a time entry. `end` is null while the break runs. */
+export interface TimeClockBreak {
+  start: string;
+  end: string | null;
+  paid: boolean;
+}
+
+export type TimeEntrySource = "clock" | "manual" | "import";
+
+export interface TimeEntry {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  role_id: Uuid;
+  location_id: Uuid | null;
+  shift_id: Uuid | null;
+  clock_in: string;
+  /** null while the worker is clocked in. */
+  clock_out: string | null;
+  breaks: TimeClockBreak[];
+  source: TimeEntrySource;
+  notes: string | null;
+  /** Local calendar date of clock-in, "YYYY-MM-DD". */
+  work_date: string;
+  locked: boolean;
+  voided: boolean;
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+export type TimeEntryException =
+  | "missed_punch"
+  | "overlap"
+  | "long_shift"
+  | "far_from_schedule"
+  | "unscheduled";
+
+/** A time entry with computed minutes and review flags (GET /time-entries, timesheet entries). */
+export interface EntryView {
+  entry: TimeEntry;
+  /** Worked minutes, or null while the entry is open. */
+  worked_minutes: Minutes | null;
+  exceptions: TimeEntryException[];
+}
+
+export type TimesheetStatus = "draft" | "submitted" | "approved" | "locked";
+
+export interface TimesheetComment {
+  /** The user who wrote the note. */
+  author: Uuid;
+  text: string;
+  at: string;
+}
+
+export interface Timesheet {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  pay_period_id: Uuid;
+  status: TimesheetStatus;
+  submitted_at: string | null;
+  approved_by: Uuid | null;
+  approved_at: string | null;
+  locked_at: string | null;
+  comments: TimesheetComment[];
+  created_at: string;
+  updated_at: string;
+}
+
+export type PeriodStatus = "open" | "closed";
+
+export interface PayPeriod {
+  id: Uuid;
+  organization_id: Uuid;
+  schedule_id: Uuid;
+  start_date: string;
+  end_date: string;
+  pay_date: string;
+  status: PeriodStatus;
+  created_at: string;
+}
+
+/** GET /me/timesheet. `days` and `weeks` are [date, minutes] pairs, in date order. */
+export interface TimesheetView {
+  timesheet: Timesheet;
+  period: PayPeriod;
+  entries: EntryView[];
+  days: [string, Minutes][];
+  total: Minutes;
+  weeks: [string, Minutes][];
+  exceptions: number;
+}
+
+export type WorkLogStatus = "submitted" | "approved" | "rejected" | "paid";
+
+/** A contractor work log (GET /me/work-logs). At least one of quantity, minutes or amount is set. */
+export interface WorkLog {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  /** "YYYY-MM-DD" */
+  work_date: string;
+  role_id: Uuid | null;
+  shift_id: Uuid | null;
+  event_id: Uuid | null;
+  description: string;
+  quantity: number | null;
+  minutes: Minutes | null;
+  amount: Cents | null;
+  status: WorkLogStatus;
+  submitted_by: Uuid;
+  decided_by: Uuid | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  payment_id: Uuid | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Body of POST /work-logs. */
+export interface NewWorkLog {
+  worker_id: Uuid;
+  work_date: string;
+  role_id: Uuid | null;
+  shift_id: Uuid | null;
+  event_id: Uuid | null;
+  description: string;
+  quantity: number | null;
+  minutes: Minutes | null;
+  amount: Cents | null;
+}
