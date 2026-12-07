@@ -61,7 +61,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | [WP-212](work-packages/WP-212-policies.md) | Policies + acknowledgements | C | 204, 209 | ✅ |
 | [WP-211](work-packages/WP-211-onboarding.md) | Onboarding checklists + forms | C | 201, 206 | ✅ |
 | [WP-210](work-packages/WP-210-offers.md) | Offers end to end | D | 203–209, 211 | ✅ |
-| [WP-213](work-packages/WP-213-mcp-v02.md) | MCP tools for v0.2 | E | 210–212 | ⬜ |
+| [WP-213](work-packages/WP-213-mcp-v02.md) | MCP tools for v0.2 | E | 210–212 | ✅ |
 | [WP-214](work-packages/WP-214-web-admin-v02.md) | Web: notifications, users, pending, import, documents, agreements | E | 202–208 | ✅ |
 | [WP-215](work-packages/WP-215-web-offers-onboarding.md) | Web: templates, offers, onboarding, policies | E | 209–212 | ✅ |
 | [WP-216](work-packages/WP-216-worker-portal.md) | Web: worker portal + public offer/invite/reset pages | E | 203, 210–212 | ✅ |
@@ -131,7 +131,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-504](work-packages/WP-504-training.md) | Training + certifications | — | ✅ |
 | [WP-505](work-packages/WP-505-offboarding.md) | Offboarding | — | ✅ |
 | [WP-506](work-packages/WP-506-reports.md) | Reports + audit export | 404 | ⬜ |
-| [WP-507](work-packages/WP-507-compliance.md) | Compliance dashboard | 211, 504 | ⬜ |
+| [WP-507](work-packages/WP-507-compliance.md) | Compliance dashboard | 211, 504 | ✅ |
 | [WP-508](work-packages/WP-508-terminology.md) | Terminology + starter kits | — | ✅ |
 | [WP-509](work-packages/WP-509-scopes.md) | Scoped permissions (PLT-2) | last | ⬜ |
 | [WP-510](work-packages/WP-510-mcp-v05.md) | MCP tools v0.5 | 501–508 | ⬜ |
