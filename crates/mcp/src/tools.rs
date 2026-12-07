@@ -55,8 +55,13 @@ const WORKER_TYPE: &[&str] = &["employee", "contractor"];
 const FLSA_STATUS: &[&str] = &["non_exempt", "exempt"];
 const CONTRACTOR_ENTITY: &[&str] = &["individual", "business"];
 const CUSTOM_ENTITY: &[&str] = &["worker", "event", "shift", "agreement"];
+const EVENT_STATUS: &[&str] = &["draft", "confirmed"];
+const FILL_METHOD: &[&str] = &["assign", "claim", "request"];
+const REQUEST_STATUS: &[&str] = &["pending", "approved", "declined", "withdrawn"];
+const TIMESHEET_STATUS: &[&str] = &["draft", "submitted", "approved", "locked"];
+const WORK_LOG_STATUS: &[&str] = &["submitted", "approved", "rejected", "paid"];
 
-/// Every v0.1 tool, in the order `tools/list` returns them.
+/// Every tool, in the order `tools/list` returns them.
 pub fn tools() -> Vec<ToolDef> {
     vec![
         ToolDef {
@@ -317,6 +322,292 @@ pub fn tools() -> Vec<ToolDef> {
             },
             call: Route::Get("/audit"),
         },
+        ToolDef {
+            name: "list_pay_periods",
+            description: "List the pay periods of one pay schedule. Give from and to to limit the range; both are inclusive work dates.",
+            schema: || {
+                object(
+                    json!({
+                        "schedule_id": uuid("Id of the pay schedule."),
+                        "from": date("Start of the range, YYYY-MM-DD, inclusive."),
+                        "to": date("End of the range, YYYY-MM-DD, inclusive."),
+                    }),
+                    &["schedule_id", "from", "to"],
+                )
+            },
+            call: Route::Get("/pay-schedules/{schedule_id}/periods"),
+        },
+        ToolDef {
+            name: "list_events",
+            description: "List events (multi-day bookings such as a wedding or a conference) that overlap the date range.",
+            schema: || {
+                object(
+                    json!({
+                        "from": date("Start of the range, YYYY-MM-DD."),
+                        "to": date("End of the range, YYYY-MM-DD."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/events"),
+        },
+        ToolDef {
+            name: "get_event",
+            description: "Get one event by id, with its custom field values.",
+            schema: || object(json!({ "id": uuid("Id of the event.") }), &["id"]),
+            call: Route::Get("/events/{id}"),
+        },
+        ToolDef {
+            name: "create_event",
+            description: "Create an event: a named booking that spans one or more days and holds shifts. Starts as a draft.",
+            schema: || {
+                object(
+                    json!({
+                        "name": text("Event name, for example \"Smith Wedding\"."),
+                        "location_id": uuid("Id of the work location where the event happens."),
+                        "starts_on": date("First day of the event, YYYY-MM-DD."),
+                        "ends_on": date("Last day of the event, YYYY-MM-DD. Must not be before starts_on."),
+                        "notes": text("Free-form notes."),
+                        "custom_fields": json!({
+                            "type": "object",
+                            "description": "Custom field values keyed by field key, as defined by list_custom_fields with entity event."
+                        }),
+                    }),
+                    &["name", "starts_on", "ends_on"],
+                )
+            },
+            call: Route::Post("/events"),
+        },
+        ToolDef {
+            name: "update_event",
+            description: "Update an event by id. Send only the fields to change. Send null for location_id or notes to clear them. To cancel an event, use the API's cancel action, not this tool.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the event to update."),
+                        "name": text("New event name."),
+                        "location_id": text("New work location id, or null to clear it."),
+                        "starts_on": date("New first day, YYYY-MM-DD."),
+                        "ends_on": date("New last day, YYYY-MM-DD."),
+                        "notes": text("New notes, or null to clear them."),
+                        "custom_fields": json!({
+                            "type": "object",
+                            "description": "Custom field values to merge into the stored values, keyed by field key."
+                        }),
+                        "status": choice(EVENT_STATUS, "draft or confirmed."),
+                    }),
+                    &["id"],
+                )
+            },
+            call: Route::Patch("/events/{id}"),
+        },
+        ToolDef {
+            name: "list_shifts",
+            description: "List shifts. Filter by date range (from and to, inclusive), by event, or by worker. All filters are optional and combine with AND.",
+            schema: || {
+                object(
+                    json!({
+                        "from": date("Start of the range, YYYY-MM-DD, inclusive."),
+                        "to": date("End of the range, YYYY-MM-DD, inclusive."),
+                        "event_id": uuid("Only shifts of this event."),
+                        "worker_id": uuid("Only shifts this worker is assigned to."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/shifts"),
+        },
+        ToolDef {
+            name: "create_shift",
+            description: "Create a shift: a slot of work at one location for one role, optionally within an event. Starts as a draft until published. fill_method assign means a manager picks workers; claim and request let workers take the slot on the shift board.",
+            schema: || {
+                object(
+                    json!({
+                        "event_id": uuid("Id of the event this shift belongs to. Omit for a shift outside any event."),
+                        "location_id": uuid("Id of the work location."),
+                        "role_id": uuid("Id of the job role worked on this shift."),
+                        "starts_at": datetime("Start of the shift, RFC 3339 with a time zone, for example 2026-06-13T14:00:00-04:00."),
+                        "ends_at": datetime("End of the shift, RFC 3339 with a time zone. Must be after starts_at."),
+                        "unpaid_break_minutes": integer("Unpaid break minutes in the shift, 0 or more."),
+                        "headcount": integer("Number of workers needed. At least 1."),
+                        "fill_method": choice(FILL_METHOD, "How the shift is filled. Defaults to assign."),
+                        "notes": text("Free-form notes."),
+                    }),
+                    &["location_id", "role_id", "starts_at", "ends_at"],
+                )
+            },
+            call: Route::Post("/shifts"),
+        },
+        ToolDef {
+            name: "update_shift",
+            description: "Update a shift by id. Send only the fields to change. Send null for event_id or notes to clear them.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the shift to update."),
+                        "event_id": text("New event id, or null to detach the shift from its event."),
+                        "location_id": uuid("New work location id."),
+                        "role_id": uuid("New job role id."),
+                        "starts_at": datetime("New start, RFC 3339 with a time zone."),
+                        "ends_at": datetime("New end, RFC 3339 with a time zone."),
+                        "unpaid_break_minutes": integer("New unpaid break minutes, 0 or more."),
+                        "headcount": integer("New number of workers needed. At least 1."),
+                        "fill_method": choice(FILL_METHOD, "New fill method."),
+                        "notes": text("New notes, or null to clear them."),
+                    }),
+                    &["id"],
+                )
+            },
+            call: Route::Patch("/shifts/{id}"),
+        },
+        ToolDef {
+            name: "publish_shifts",
+            description: "Publish draft shifts by id so workers can see them and be assigned. Returns the published shifts.",
+            schema: || {
+                object(
+                    json!({ "ids": uuid_list("Ids of the shifts to publish.") }),
+                    &["ids"],
+                )
+            },
+            call: Route::Post("/shifts/publish"),
+        },
+        ToolDef {
+            name: "assign_shift",
+            description: "Assign a worker to a shift. The result lists any scheduling conflicts as warnings. When a conflict blocks the assignment, the call fails with 409 and the reason.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the shift."),
+                        "worker_id": uuid("Id of the worker to assign."),
+                    }),
+                    &["id", "worker_id"],
+                )
+            },
+            call: Route::Post("/shifts/{id}/assign"),
+        },
+        ToolDef {
+            name: "unassign_shift",
+            description: "Remove a worker from a shift.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the shift."),
+                        "worker_id": uuid("Id of the worker to remove."),
+                    }),
+                    &["id", "worker_id"],
+                )
+            },
+            call: Route::Post("/shifts/{id}/unassign"),
+        },
+        ToolDef {
+            name: "offer_shift",
+            description: "Offer a shift to one or more workers, who may accept or decline it. Use it for a shift whose fill method is assign.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the shift to offer."),
+                        "worker_ids": uuid_list("Ids of the workers to offer the shift to."),
+                    }),
+                    &["id", "worker_ids"],
+                )
+            },
+            call: Route::Post("/shifts/{id}/offer"),
+        },
+        ToolDef {
+            name: "list_shift_requests",
+            description: "List workers' requests for shifts on the shift board. Filter by status, for example pending to see requests waiting for a decision.",
+            schema: || {
+                object(
+                    json!({ "status": choice(REQUEST_STATUS, "Only requests with this status.") }),
+                    &[],
+                )
+            },
+            call: Route::Get("/shift-requests"),
+        },
+        ToolDef {
+            name: "list_time_entries",
+            description: "List time entries (clocked work periods) for a date range. Dates are work dates, inclusive. Filter by worker with worker_id.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Only entries of this worker."),
+                        "from": date("First work date, YYYY-MM-DD, inclusive."),
+                        "to": date("Last work date, YYYY-MM-DD, inclusive."),
+                    }),
+                    &["from", "to"],
+                )
+            },
+            call: Route::Get("/time-entries"),
+        },
+        ToolDef {
+            name: "create_time_entry",
+            description: "Create a time entry for a missed punch: work that was done but not clocked. A reason is required and is kept in the audit log. clock_out must be after clock_in.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Id of the worker who did the work."),
+                        "role_id": uuid("Id of the job role worked."),
+                        "location_id": uuid("Id of the work location. Defaults to the worker's home location."),
+                        "shift_id": uuid("Id of the shift this work fills, if any."),
+                        "clock_in": datetime("When work started, RFC 3339 with a time zone."),
+                        "clock_out": datetime("When work ended, RFC 3339 with a time zone."),
+                        "breaks": breaks("Breaks taken during the work. Omit if there were none."),
+                        "notes": text("Free-form notes."),
+                        "reason": text("Why the entry is being added, for example \"Forgot to clock in; confirmed by manager\"."),
+                    }),
+                    &["worker_id", "role_id", "clock_in", "clock_out", "reason"],
+                )
+            },
+            call: Route::Post("/time-entries"),
+        },
+        ToolDef {
+            name: "list_timesheets",
+            description: "List timesheets: one per worker per pay period, with their status. Filter by pay period and status, for example submitted to see timesheets waiting for approval.",
+            schema: || {
+                object(
+                    json!({
+                        "period_id": uuid("Only timesheets for this pay period id."),
+                        "status": choice(TIMESHEET_STATUS, "Only timesheets with this status."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/timesheets"),
+        },
+        ToolDef {
+            name: "approve_timesheet",
+            description: "Approve a submitted timesheet by id. Approved timesheets feed pay runs.",
+            schema: || object(json!({ "id": uuid("Id of the timesheet.") }), &["id"]),
+            call: Route::Post("/timesheets/{id}/approve"),
+        },
+        ToolDef {
+            name: "list_work_logs",
+            description: "List work logs: records of work done that are not clocked, such as a deliverable or a count of items. Filter by status, for example submitted to see logs waiting for approval, or by worker.",
+            schema: || {
+                object(
+                    json!({
+                        "status": choice(WORK_LOG_STATUS, "Only work logs with this status."),
+                        "worker_id": uuid("Only work logs of this worker."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/work-logs"),
+        },
+        ToolDef {
+            name: "approve_work_log",
+            description: "Approve a submitted work log by id. An optional note is kept with the decision.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the work log."),
+                        "note": text("Optional note for the record."),
+                    }),
+                    &["id"],
+                )
+            },
+            call: Route::Post("/work-logs/{id}/approve"),
+        },
     ]
 }
 
@@ -339,6 +630,41 @@ fn uuid(description: &str) -> Value {
 
 fn integer(description: &str) -> Value {
     json!({ "type": "integer", "description": description })
+}
+
+/// A calendar date, `YYYY-MM-DD`.
+fn date(description: &str) -> Value {
+    json!({ "type": "string", "format": "date", "description": description })
+}
+
+/// An instant with a time zone offset, RFC 3339.
+fn datetime(description: &str) -> Value {
+    json!({ "type": "string", "format": "date-time", "description": description })
+}
+
+fn uuid_list(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "items": { "type": "string", "format": "uuid" },
+        "description": description,
+    })
+}
+
+/// The unpaid or paid breaks of a time entry. An open break has no `end`.
+fn breaks(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "description": description,
+        "items": {
+            "type": "object",
+            "properties": {
+                "start": datetime("When the break started."),
+                "end": datetime("When the break ended. Omit while the break is still running."),
+                "paid": boolean("true for a paid break."),
+            },
+            "required": ["start", "paid"],
+        },
+    })
 }
 
 fn boolean(description: &str) -> Value {

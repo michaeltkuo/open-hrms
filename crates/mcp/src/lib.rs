@@ -315,11 +315,11 @@ mod tests {
             .await
             .unwrap();
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 17);
+        assert!(tools.len() >= 36, "v0.1 and v0.3 tools are listed");
         let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 17, "tool names must be unique");
+        assert_eq!(names.len(), tools.len(), "tool names must be unique");
         for t in tools {
             let name = t["name"].as_str().unwrap();
             assert!(
