@@ -71,6 +71,8 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 - A work location under an inactive legal employer can't be edited at all, not even deactivated (WP-113 check is too broad).
 - Employees may edit only custom fields marked employee-editable (F16): add with the v0.2 portal or v0.5 permissions.
 - Investigator role has no access until HR cases (v0.5).
+- Job roles' pay basis lacks `per_unit` and `commission` (agreements have them), so the events-studio starter kit's Editor role uses project_fee. Add both bases to roles (found by WP-508).
+- Time-off denial and timesheet approval don't notify the worker; self-approval of one's own timesheet isn't blocked (WP-306, WP-402).
 - Manager scoping to their own reports (PLT-2, v0.5).
 
 ## v0.3–v0.5 (built in parallel)
@@ -124,7 +126,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-505](work-packages/WP-505-offboarding.md) | Offboarding | — | ⬜ |
 | [WP-506](work-packages/WP-506-reports.md) | Reports + audit export | 404 | ⬜ |
 | [WP-507](work-packages/WP-507-compliance.md) | Compliance dashboard | 211, 504 | ⬜ |
-| [WP-508](work-packages/WP-508-terminology.md) | Terminology + starter kits | — | ⬜ |
+| [WP-508](work-packages/WP-508-terminology.md) | Terminology + starter kits | — | ✅ |
 | [WP-509](work-packages/WP-509-scopes.md) | Scoped permissions (PLT-2) | last | ⬜ |
 | [WP-510](work-packages/WP-510-mcp-v05.md) | MCP tools v0.5 | 501–508 | ⬜ |
 | [WP-511](work-packages/WP-511-people.md) | Web: people management | 501–505 | ⬜ |
