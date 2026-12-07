@@ -76,6 +76,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 - Offer expiry and other periodic jobs need the scheduler (WP-217). MCP has no list_pay_schedules tool (agents can't discover schedule ids).
 - Time-off denial and timesheet approval don't notify the worker; self-approval of one's own timesheet isn't blocked (WP-306, WP-402).
 - HR cases web page can't list a case's parties (no `GET /cases/{id}/parties`) and HR admins can't pick investigators (`/users` is owner-only); attachments show without a download link (WP-511).
+- Workers can't report a concern anonymously (`NewSelfCase` has no anonymous flag) or certify optional training (no item list for workers) (WP-513).
 - Manager scoping to their own reports (PLT-2, v0.5).
 
 ## v0.3–v0.5 (built in parallel)
@@ -101,7 +102,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-312](work-packages/WP-312-time.md) | Web: time, timesheets, work logs, pay schedules, webhooks | 301, 305–309 | ✅ |
 | [WP-313](work-packages/WP-313-portal-v03.md) | Portal: my shifts, board, clock, work logs | 302–308 | ✅ |
 | [WP-314](work-packages/WP-314-portal-api-gaps.md) | API gaps for the portal and admin pages: names on my shifts, my roles, offers, drops, swap candidates, goal check-ins | 302–313 | ✅ |
-| [WP-315](work-packages/WP-315-portal-wiring.md) | Portal and shift-board pages use the WP-314 endpoints | 311, 313, 314 | ⬜ |
+| [WP-315](work-packages/WP-315-portal-wiring.md) | Portal and shift-board pages use the WP-314 endpoints | 311, 313, 314 | ✅ |
 
 ### v0.4 Pay & year-end
 
@@ -110,7 +111,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-401](work-packages/WP-401-time-off.md) | Time off: types, policies, holidays, balances, accrual | — | ✅ |
 | [WP-402](work-packages/WP-402-time-off-requests.md) | Time-off requests + approvals | 401 | ✅ |
 | [WP-403](work-packages/WP-403-pay-calc.md) | Pay calculation engine (pure) | 307 | ✅ |
-| [WP-404](work-packages/WP-404-pay-runs.md) | Pay runs: build, review, lock, retro | 301, 306, 308, 403, 405 | ⬜ |
+| [WP-404](work-packages/WP-404-pay-runs.md) | Pay runs: build, review, lock, retro | 301, 306, 308, 403, 405 | ✅ |
 | [WP-405](work-packages/WP-405-pay-inputs.md) | Pay inputs: commission sales, units, extras | — | ✅ |
 | [WP-406](work-packages/WP-406-exports.md) | Export profiles + pay-entry worksheet | 404 | ⬜ |
 | [WP-407](work-packages/WP-407-contractor-payments.md) | Contractor payments | — | ✅ |
@@ -136,4 +137,4 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-510](work-packages/WP-510-mcp-v05.md) | MCP tools v0.5 | 501–508 | ⬜ |
 | [WP-511](work-packages/WP-511-people.md) | Web: people management | 501–505 | ✅ |
 | [WP-512](work-packages/WP-512-reports.md) | Web: reports, compliance, terminology | 506–508 | ⬜ |
-| [WP-513](work-packages/WP-513-portal-v05.md) | Portal: feedback, goals, training, cases, offboarding | 501–505 | ⬜ |
+| [WP-513](work-packages/WP-513-portal-v05.md) | Portal: feedback, goals, training, cases, offboarding | 501–505 | ✅ |
