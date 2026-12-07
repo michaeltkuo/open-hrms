@@ -1201,7 +1201,7 @@ pub async fn lock(store: &Store, actor: &Actor, id: Uuid) -> Result<PayRun> {
 pub async fn mark_exported_in_tx(tx: &mut Tx, organization_id: Uuid, id: Uuid) -> Result<()> {
     let changed = sqlx::query(
         "UPDATE pay_runs SET status = 'exported', updated_at = ?
-         WHERE organization_id = ? AND id = ? AND status = 'locked'",
+         WHERE organization_id = ? AND id = ? AND status IN ('locked', 'exported')",
     )
     .bind(now())
     .bind(organization_id)

@@ -370,7 +370,7 @@ fn file_name(start: NaiveDate, profile_name: &str) -> String {
 
 /// Exports a locked run in a profile's layout. Returns `(filename, content type, bytes)`. Needs `PayManage`.
 ///
-/// The run must be locked (Conflict otherwise, including an already exported run). The run is marked exported and the
+/// The run must be locked or already exported (Conflict otherwise); exporting again re-downloads the file. The run is marked exported and the
 /// export audited in the same transaction. Workers with no pay lines in the run are not in the file.
 pub async fn export_run(
     store: &Store,
@@ -382,7 +382,7 @@ pub async fn export_run(
     let org = actor.organization_id;
     let profile = load_profile(store, org, profile_id).await?;
     let header = load_run_header(store, org, run_id).await?;
-    if header.status != PayRunStatus::Locked {
+    if !matches!(header.status, PayRunStatus::Locked | PayRunStatus::Exported) {
         return Err(Error::Conflict(
             "only a locked pay run can be exported".into(),
         ));
@@ -878,7 +878,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unlocked_or_exported_run_cannot_be_exported() {
+    async fn unlocked_run_cannot_be_exported_but_an_exported_one_downloads_again() {
         let fx = fixture().await;
         let review = insert_run(&fx, "review", &sample_lines(&fx)).await;
         assert!(matches!(
@@ -886,19 +886,20 @@ mod tests {
             Err(Error::Conflict(_))
         ));
         assert_eq!(run_status(&fx, review).await, "review");
-        // The same run, once locked, exports; a second export of it is refused.
+        // The same run, once locked, exports; exporting it again downloads the file again.
         sqlx::query("UPDATE pay_runs SET status = 'locked' WHERE id = ?")
             .bind(review)
             .execute(&fx.store.pool)
             .await
             .unwrap();
-        export_run(&fx.store, &fx.owner, review, GENERIC_CSV_ID)
+        let first = export_run(&fx.store, &fx.owner, review, GENERIC_CSV_ID)
             .await
             .unwrap();
-        assert!(matches!(
-            export_run(&fx.store, &fx.owner, review, GENERIC_CSV_ID).await,
-            Err(Error::Conflict(_))
-        ));
+        let again = export_run(&fx.store, &fx.owner, review, GENERIC_CSV_ID)
+            .await
+            .unwrap();
+        assert_eq!(first.2, again.2);
+        assert_eq!(run_status(&fx, review).await, "exported");
     }
 
     #[tokio::test]
