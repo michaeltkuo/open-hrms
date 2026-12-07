@@ -29,6 +29,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::audit;
 use crate::db::{db_err, now};
+use crate::scopes;
 
 const NOTE: &str = "feedback_note";
 const ONE_ON_ONE: &str = "one_on_one";
@@ -135,9 +136,14 @@ async fn may_see_goals(
     if is_hr(actor) {
         return Ok(true);
     }
-    match actor.worker_id {
-        Some(me) => in_chain(conn, actor.organization_id, worker_id, me).await,
-        None => Ok(false),
+    // A scoped manager sees the workers in their scope (reports and user_scopes rows). Unscoped
+    // actors keep the management-chain rule.
+    match scopes::worker_scope(&mut *conn, actor).await? {
+        Some(set) => Ok(set.contains(&worker_id)),
+        None => match actor.worker_id {
+            Some(me) => in_chain(conn, actor.organization_id, worker_id, me).await,
+            None => Ok(false),
+        },
     }
 }
 
@@ -270,6 +276,7 @@ pub async fn create_feedback_note(
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
     let worker_type = worker_type_of(&mut tx, org, worker_id).await?;
+    scopes::require_in_scope(&mut tx, actor, worker_id).await?;
     check_kind_for_worker(input.kind, worker_type)?;
     check_refs(&mut tx, org, input.shift_id, input.event_id).await?;
     let t = now();
@@ -332,6 +339,7 @@ pub async fn list_feedback_notes(
     let visible = {
         let mut conn = store.pool.acquire().await.map_err(db_err)?;
         worker_type_of(&mut conn, org, worker_id).await?;
+        scopes::require_in_scope(&mut conn, actor, worker_id).await?;
         let rows = sqlx::query_as::<_, NoteRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {NOTE_COLS} FROM feedback_notes WHERE organization_id = ? AND worker_id = ? ORDER BY created_at DESC, id"
         )))
@@ -376,6 +384,7 @@ pub async fn update_feedback_note(
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
     let before = load_note(&mut tx, org, id).await?;
+    scopes::require_in_scope(&mut tx, actor, before.worker_id).await?;
     if before.author_user_id != actor.user_id {
         return Err(Error::Forbidden(
             "only the author can change this note".into(),
@@ -493,6 +502,7 @@ pub async fn create_one_on_one(
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
     worker_type_of(&mut tx, org, worker_id).await?;
+    scopes::require_in_scope(&mut tx, actor, worker_id).await?;
     let t = now();
     let o = OneOnOne {
         id: new_id(),
@@ -552,6 +562,7 @@ pub async fn list_one_on_ones(
     let org = actor.organization_id;
     let mut conn = store.pool.acquire().await.map_err(db_err)?;
     worker_type_of(&mut conn, org, worker_id).await?;
+    scopes::require_in_scope(&mut conn, actor, worker_id).await?;
     let rows = sqlx::query_as::<_, OneOnOneRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {ONE_ON_ONE_COLS} FROM one_on_ones WHERE organization_id = ? AND worker_id = ? ORDER BY held_on DESC, id"
     )))
@@ -582,6 +593,7 @@ pub async fn update_one_on_one(
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
     let before = load_one_on_one(&mut tx, org, id).await?;
+    scopes::require_in_scope(&mut tx, actor, before.worker_id).await?;
     if !is_hr(actor) && before.manager_user_id != actor.user_id {
         return Err(Error::Forbidden(
             "only the manager who held this one-on-one can change it".into(),
@@ -695,6 +707,7 @@ pub async fn create_goal(
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
     worker_type_of(&mut tx, org, worker_id).await?;
+    scopes::require_in_scope(&mut tx, actor, worker_id).await?;
     let t = now();
     let goal = Goal {
         id: new_id(),
@@ -1143,6 +1156,19 @@ mod tests {
             ActorType::User,
         )
         .await;
+        // The outsider manager is scoped to the shared employer, so the scope check passes and the
+        // visibility rules below decide what they can see.
+        crate::scopes::add_user_scope(
+            &store,
+            &owner,
+            outsider_actor.user_id,
+            hrms_core::scopes::NewUserScope {
+                kind: hrms_core::scopes::ScopeKind::LegalEmployer,
+                ref_id: e,
+            },
+        )
+        .await
+        .unwrap();
         let report_actor = actor_for(
             &store,
             &owner,
@@ -1541,6 +1567,15 @@ mod tests {
     #[tokio::test]
     async fn goals_check_ins_and_chain_visibility() {
         let w = world().await;
+        // A manager outside the chain with no scope: the outsider of these assertions.
+        let outsider = actor_for(
+            &w.store,
+            &w.owner,
+            &[AccessRole::Manager],
+            None,
+            ActorType::User,
+        )
+        .await;
         let goal = create_goal(
             &w.store,
             &w.report_actor,
@@ -1558,7 +1593,7 @@ mod tests {
         assert_eq!(goal.description.as_deref(), Some("  Q1  "));
 
         assert!(
-            list_goals(&w.store, &w.outsider_actor, w.report)
+            list_goals(&w.store, &outsider, w.report)
                 .await
                 .unwrap()
                 .is_empty()
@@ -1596,7 +1631,7 @@ mod tests {
         assert!(matches!(
             add_goal_check_in(
                 &w.store,
-                &w.outsider_actor,
+                &outsider,
                 goal.id,
                 NewGoalCheckIn {
                     note: "x".into(),
@@ -1645,7 +1680,7 @@ mod tests {
             Err(Error::Forbidden(_))
         ));
         assert!(matches!(
-            update_goal(&w.store, &w.outsider_actor, goal.id, UpdateGoal::default()).await,
+            update_goal(&w.store, &outsider, goal.id, UpdateGoal::default()).await,
             Err(Error::Forbidden(_))
         ));
         let done = update_goal(
@@ -1665,6 +1700,15 @@ mod tests {
     #[tokio::test]
     async fn goal_check_ins_list_oldest_first_and_follow_goal_visibility() {
         let w = world().await;
+        // A manager outside the chain with no scope: the outsider of these assertions.
+        let outsider = actor_for(
+            &w.store,
+            &w.owner,
+            &[AccessRole::Manager],
+            None,
+            ActorType::User,
+        )
+        .await;
         let goal = create_goal(
             &w.store,
             &w.report_actor,
@@ -1712,7 +1756,7 @@ mod tests {
         );
         // Someone outside the chain sees an empty list, as with the goal itself.
         assert!(
-            list_goal_check_ins(&w.store, &w.outsider_actor, goal.id)
+            list_goal_check_ins(&w.store, &outsider, goal.id)
                 .await
                 .unwrap()
                 .is_empty()

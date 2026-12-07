@@ -20,6 +20,7 @@ use crate::Store;
 use crate::agreements::current_agreement;
 use crate::audit;
 use crate::db::{Tx, db_err, now};
+use crate::scopes;
 use crate::webhooks::emit;
 
 const ENTITY: &str = "time_entry";
@@ -138,6 +139,12 @@ fn ensure_read(actor: &Actor, worker_id: Uuid) -> Result<()> {
 
 async fn read_conn(store: &Store) -> Result<sqlx::pool::PoolConnection<sqlx::Sqlite>> {
     store.pool.acquire().await.map_err(db_err)
+}
+
+/// Scope check for another worker's entries (PLT-2). Self and unscoped actors always pass.
+async fn ensure_in_scope(store: &Store, actor: &Actor, worker_id: Uuid) -> Result<()> {
+    let mut conn = read_conn(store).await?;
+    scopes::require_in_scope(&mut conn, actor, worker_id).await
 }
 
 // ---------- lookups ----------
@@ -579,6 +586,7 @@ pub async fn end_break(store: &Store, actor: &Actor) -> Result<TimeEntry> {
 /// Adds a manual entry. Self-service needs a role on the current agreement. Others need `TimeManage`.
 pub async fn create_entry(store: &Store, actor: &Actor, input: NewTimeEntry) -> Result<TimeEntry> {
     ensure_write(actor, input.worker_id)?;
+    ensure_in_scope(store, actor, input.worker_id).await?;
     validate_new_time_entry(&input)?;
     let org = actor.organization_id;
     let at = now();
@@ -648,6 +656,7 @@ pub async fn update_entry(
         fetch(&mut conn, org, id).await?
     };
     ensure_write(actor, before.worker_id)?;
+    ensure_in_scope(store, actor, before.worker_id).await?;
     validate_update_time_entry(&patch, reason)?;
     if before.locked {
         return Err(Error::Conflict(LOCKED.into()));
@@ -715,6 +724,7 @@ pub async fn void_entry(store: &Store, actor: &Actor, id: Uuid, reason: &str) ->
         fetch(&mut conn, org, id).await?
     };
     ensure_write(actor, before.worker_id)?;
+    ensure_in_scope(store, actor, before.worker_id).await?;
     validate_reason(reason)?;
     if before.locked {
         return Err(Error::Conflict(LOCKED.into()));
@@ -735,6 +745,7 @@ pub async fn get_entry(store: &Store, actor: &Actor, id: Uuid) -> Result<TimeEnt
     let mut conn = read_conn(store).await?;
     let e = fetch(&mut conn, actor.organization_id, id).await?;
     ensure_read(actor, e.worker_id)?;
+    scopes::require_in_scope(&mut conn, actor, e.worker_id).await?;
     Ok(e)
 }
 
@@ -781,11 +792,13 @@ pub async fn list_entries(
         to + Duration::days(1),
     )
     .await?;
+    let scope = scopes::worker_scope(&mut conn, actor).await?;
     let at = now();
     let mut views = Vec::new();
     for e in window
         .iter()
         .filter(|e| e.work_date >= from && e.work_date <= to)
+        .filter(|e| scopes::allows(&scope, actor, e.worker_id))
     {
         views.push(view_one(&mut conn, org, e, &window, at).await?);
     }
@@ -1349,6 +1362,18 @@ mod tests {
 
         // A manager with TimeManage can correct it; HR can read it.
         let manager = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        // Scoped to the employer of the worker whose entry this is.
+        crate::scopes::add_user_scope(
+            &store,
+            &owner,
+            manager.user_id,
+            hrms_core::scopes::NewUserScope {
+                kind: hrms_core::scopes::ScopeKind::LegalEmployer,
+                ref_id: owner_employer(&store, &owner).await,
+            },
+        )
+        .await
+        .unwrap();
         assert!(get_entry(&store, &manager, e.id).await.is_ok());
         let patch = UpdateTimeEntry {
             notes: Some(Some("approved by manager".into())),

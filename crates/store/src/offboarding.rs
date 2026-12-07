@@ -21,6 +21,7 @@ use crate::audit;
 use crate::db::{Tx, db_err, now};
 use crate::organization;
 use crate::personnel_actions;
+use crate::scopes;
 use crate::webhooks::emit;
 use crate::workers;
 
@@ -507,6 +508,7 @@ pub async fn get_worker_offboardings(
 ) -> Result<Vec<OffboardingDetail>> {
     require_read(actor)?;
     let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    scopes::require_in_scope(&mut conn, actor, worker_id).await?;
     let list = offboardings_where_worker(&mut conn, actor.organization_id, worker_id).await?;
     details_for(&mut conn, actor.organization_id, list).await
 }
@@ -519,16 +521,22 @@ pub async fn list_offboardings(
     status: Option<OffboardingStatus>,
 ) -> Result<Vec<Offboarding>> {
     require_read(actor)?;
-    let rows = sqlx::query_as::<_, OffRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT {OFF_COLS} FROM offboardings WHERE organization_id = ? AND (? IS NULL OR status = ?)
+    let scope = {
+        let mut conn = store.pool.acquire().await.map_err(db_err)?;
+        scopes::with_self(scopes::worker_scope(&mut conn, actor).await?, actor)
+    };
+    let (scope_sql, scope_ids) = scopes::scope_clause("worker_id", &scope);
+    let mut query = sqlx::query_as::<_, OffRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {OFF_COLS} FROM offboardings WHERE organization_id = ? AND (? IS NULL OR status = ?){scope_sql}
          ORDER BY last_day DESC, created_at DESC"
     )))
     .bind(actor.organization_id)
     .bind(status.map(|s| s.as_str()))
-    .bind(status.map(|s| s.as_str()))
-    .fetch_all(&store.pool)
-    .await
-    .map_err(db_err)?;
+    .bind(status.map(|s| s.as_str()));
+    for id in &scope_ids {
+        query = query.bind(*id);
+    }
+    let rows = query.fetch_all(&store.pool).await.map_err(db_err)?;
     rows.into_iter().map(TryInto::try_into).collect()
 }
 
@@ -617,6 +625,7 @@ async fn set_task_status(
         let mut conn = store.pool.acquire().await.map_err(db_err)?;
         let task = load_task(&mut conn, org, task_id).await?;
         let off = load_offboarding(&mut conn, org, task.offboarding_id).await?;
+        scopes::require_in_scope(&mut conn, actor, off.worker_id).await?;
         (task, off)
     };
     authorize_task(actor, &off, &task, manager_only)?;
@@ -885,6 +894,22 @@ mod tests {
         ));
 
         let manager = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        // Scoped to the worker's employer, so reads of this worker pass the scope check.
+        let employer = crate::workers::get_worker(&store, &owner, w)
+            .await
+            .unwrap()
+            .legal_employer_id;
+        crate::scopes::add_user_scope(
+            &store,
+            &owner,
+            manager.user_id,
+            hrms_core::scopes::NewUserScope {
+                kind: hrms_core::scopes::ScopeKind::LegalEmployer,
+                ref_id: employer,
+            },
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             start_offboarding(&store, &manager, w, start_input("2026-03-10")).await,
             Err(Error::Forbidden(_))

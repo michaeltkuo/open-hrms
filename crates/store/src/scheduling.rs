@@ -2,7 +2,7 @@
 //! Read paths use a pooled connection. Write paths run in one transaction that also writes the audit
 //! entry and, for `shift.published` and `shift.assigned`, the webhook event.
 //! Assignments run the conflict and minor-worker checks (WP-304, `conflicts::check_assignment`) before writing.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use hrms_core::auth::{Actor, Permission};
@@ -26,6 +26,7 @@ use crate::crypto::Crypto;
 use crate::custom_fields::active_defs_for;
 use crate::db::{Tx, db_err, now};
 use crate::notifications::notify;
+use crate::scopes;
 use crate::webhooks::emit;
 
 const EVENT: &str = "event";
@@ -830,8 +831,23 @@ pub async fn get_shift(store: &Store, actor: &Actor, id: Uuid) -> Result<ShiftVi
     actor.require(Permission::SchedulesRead)?;
     let org = actor.organization_id;
     let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    let scope = scopes::worker_scope(&mut conn, actor).await?;
     let shift = load_shift(&mut conn, org, id).await?;
-    shift_view(&mut conn, org, shift).await
+    let view = shift_view(&mut conn, org, shift).await?;
+    if !shift_in_scope(&scope, actor, &view) {
+        return Err(Error::Forbidden("shift is outside your scope".into()));
+    }
+    Ok(view)
+}
+
+/// Whether a scoped actor may see a shift: open shifts, and shifts with at least one assignee in
+/// scope. Shifts staffed only by workers outside the scope are hidden. Unscoped actors see all.
+fn shift_in_scope(scope: &Option<HashSet<Uuid>>, actor: &Actor, view: &ShiftView) -> bool {
+    view.assigned.is_empty()
+        || view
+            .assigned
+            .iter()
+            .any(|a| scopes::allows(scope, actor, a.worker_id))
 }
 
 /// Shifts matching the filter, in start order. `from` and `to` are work dates in each location's time zone.
@@ -842,6 +858,7 @@ pub async fn list_shifts(store: &Store, actor: &Actor, f: &ShiftFilter) -> Resul
     let (lower, upper) = window(f.from, f.to);
     let status = f.status.map(ShiftStatus::as_str);
     let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    let scope = scopes::worker_scope(&mut conn, actor).await?;
     let rows = sqlx::query_as::<_, ShiftRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {SHIFT_COLS} FROM shifts WHERE organization_id = ?
          AND (? IS NULL OR location_id = ?)
@@ -881,7 +898,10 @@ pub async fn list_shifts(store: &Store, actor: &Actor, f: &ShiftFilter) -> Resul
     keep_work_dates(&mut shifts, &zones, f.from, f.to);
     let mut out = Vec::with_capacity(shifts.len());
     for s in shifts {
-        out.push(shift_view(&mut conn, org, s).await?);
+        let view = shift_view(&mut conn, org, s).await?;
+        if shift_in_scope(&scope, actor, &view) {
+            out.push(view);
+        }
     }
     Ok(out)
 }
@@ -1109,6 +1129,7 @@ pub async fn assign_with_warnings(
 ) -> Result<AssignResult> {
     actor.require(Permission::SchedulesWrite)?;
     let mut tx = store.begin().await?;
+    scopes::require_in_scope(&mut tx, actor, worker_id).await?;
     let r = assign_in_tx_with_warnings(
         &mut tx,
         &store.crypto,
@@ -1257,6 +1278,7 @@ pub async fn unassign(
     actor.require(Permission::SchedulesWrite)?;
     let org = actor.organization_id;
     let mut tx = store.begin().await?;
+    scopes::require_in_scope(&mut tx, actor, worker_id).await?;
     let prev = find_assignment(&mut tx, org, shift_id, worker_id)
         .await?
         .filter(|a| {

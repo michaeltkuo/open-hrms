@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::audit;
 use crate::db::{Page, Tx, db_err, now};
+use crate::scopes;
 use crate::workers::{apply_employment_change, preview_employment_change};
 
 const ACTION: &str = "personnel_action";
@@ -278,6 +279,7 @@ pub async fn request_action(
         updated_at: t,
     };
     let mut tx = store.begin().await?;
+    scopes::require_in_scope(&mut tx, actor, action.worker_id).await?;
     let current = worker_status(&mut tx, actor.organization_id, action.worker_id).await?;
     check_precondition(action.action_type, current)?;
     check_change_refs(
@@ -317,6 +319,7 @@ pub async fn approve_action(
     validate_decision(&input, false)?;
     let mut tx = store.begin().await?;
     let before = load_action(&mut tx, actor.organization_id, id).await?;
+    scopes::require_in_scope(&mut tx, actor, before.worker_id).await?;
     if before.status != ActionStatus::Pending {
         return Err(Error::Conflict(format!(
             "action is {}, not pending",
@@ -367,6 +370,7 @@ pub async fn reject_action(
     validate_decision(&input, true)?;
     let mut tx = store.begin().await?;
     let before = load_action(&mut tx, actor.organization_id, id).await?;
+    scopes::require_in_scope(&mut tx, actor, before.worker_id).await?;
     if before.status != ActionStatus::Pending {
         return Err(Error::Conflict(format!(
             "action is {}, not pending",
@@ -401,6 +405,7 @@ pub async fn reject_action(
 pub async fn cancel_action(store: &Store, actor: &Actor, id: Uuid) -> Result<PersonnelAction> {
     let mut tx = store.begin().await?;
     let before = load_action(&mut tx, actor.organization_id, id).await?;
+    scopes::require_in_scope(&mut tx, actor, before.worker_id).await?;
     match before.status {
         ActionStatus::Pending => {
             if before.requested_by != actor.user_id
@@ -550,22 +555,31 @@ pub async fn list_actions(
     page: Page,
 ) -> Result<(Vec<PersonnelAction>, i64)> {
     actor.require(Permission::PersonnelActionsRead)?;
+    let scope = {
+        let mut conn = store.pool.acquire().await.map_err(db_err)?;
+        if let Some(w) = worker_id {
+            scopes::require_in_scope(&mut conn, actor, w).await?;
+        }
+        scopes::with_self(scopes::worker_scope(&mut conn, actor).await?, actor)
+    };
+    let (scope_sql, scope_ids) = scopes::scope_clause("worker_id", &scope);
     let status = status.map(|s| s.as_str());
-    let total: i64 = sqlx::query_scalar(
+    let mut count_q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM personnel_actions WHERE organization_id = ?
-         AND (? IS NULL OR worker_id = ?) AND (? IS NULL OR status = ?)",
-    )
+         AND (? IS NULL OR worker_id = ?) AND (? IS NULL OR status = ?){scope_sql}"
+    )))
     .bind(actor.organization_id)
     .bind(worker_id)
     .bind(worker_id)
     .bind(status)
-    .bind(status)
-    .fetch_one(&store.pool)
-    .await
-    .map_err(db_err)?;
-    let rows = sqlx::query_as::<_, ActionRow>(sqlx::AssertSqlSafe(format!(
+    .bind(status);
+    for id in &scope_ids {
+        count_q = count_q.bind(*id);
+    }
+    let total: i64 = count_q.fetch_one(&store.pool).await.map_err(db_err)?;
+    let mut rows_q = sqlx::query_as::<_, ActionRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {ACTION_COLS} FROM personnel_actions WHERE organization_id = ?
-         AND (? IS NULL OR worker_id = ?) AND (? IS NULL OR status = ?)
+         AND (? IS NULL OR worker_id = ?) AND (? IS NULL OR status = ?){scope_sql}
          ORDER BY effective_date DESC, created_at DESC
          LIMIT ? OFFSET ?"
     )))
@@ -573,12 +587,16 @@ pub async fn list_actions(
     .bind(worker_id)
     .bind(worker_id)
     .bind(status)
-    .bind(status)
-    .bind(page.limit)
-    .bind(page.offset)
-    .fetch_all(&store.pool)
-    .await
-    .map_err(db_err)?;
+    .bind(status);
+    for id in &scope_ids {
+        rows_q = rows_q.bind(*id);
+    }
+    let rows = rows_q
+        .bind(page.limit)
+        .bind(page.offset)
+        .fetch_all(&store.pool)
+        .await
+        .map_err(db_err)?;
     let actions = rows
         .into_iter()
         .map(PersonnelAction::try_from)
@@ -595,6 +613,8 @@ pub async fn worker_history(
 ) -> Result<Vec<PersonnelAction>> {
     if !actor.is_self(worker_id) {
         actor.require(Permission::PersonnelActionsRead)?;
+        let mut conn = store.pool.acquire().await.map_err(db_err)?;
+        scopes::require_in_scope(&mut conn, actor, worker_id).await?;
     }
     fetch_actions(store, actor.organization_id, Some(worker_id), None).await
 }
@@ -627,7 +647,9 @@ async fn fetch_actions(
 pub async fn get_action(store: &Store, actor: &Actor, id: Uuid) -> Result<PersonnelAction> {
     actor.require(Permission::PersonnelActionsRead)?;
     let mut conn = store.pool.acquire().await.map_err(db_err)?;
-    load_action(&mut conn, actor.organization_id, id).await
+    let action = load_action(&mut conn, actor.organization_id, id).await?;
+    scopes::require_in_scope(&mut conn, actor, action.worker_id).await?;
+    Ok(action)
 }
 
 /// For other modules (offers, imports): records an action with the given status inside the caller's
@@ -687,7 +709,26 @@ mod tests {
     use crate::testing::{actor_with, setup};
     use crate::workers::{create_worker, get_worker};
     use hrms_core::organization::{Address, NewLegalEmployer};
+    use hrms_core::scopes::{NewUserScope, ScopeKind};
     use hrms_core::workers::{ContractorEntity, FlsaStatus, NewWorker, WorkerStatus, WorkerType};
+
+    /// A manager with no linked worker, whose scope covers the legal employer of `w`.
+    async fn scoped_manager(store: &Store, owner: &Actor, w: Uuid) -> Actor {
+        let employer = get_worker(store, owner, w).await.unwrap().legal_employer_id;
+        let mgr = actor_with(store, owner, &[AccessRole::Manager]).await;
+        crate::scopes::add_user_scope(
+            store,
+            owner,
+            mgr.user_id,
+            NewUserScope {
+                kind: ScopeKind::LegalEmployer,
+                ref_id: employer,
+            },
+        )
+        .await
+        .unwrap();
+        mgr
+    }
 
     fn day(s: &str) -> NaiveDate {
         s.parse().unwrap()
@@ -935,7 +976,7 @@ mod tests {
     async fn hr_admin_can_approve_another_users_request() {
         let (store, owner) = setup().await;
         let w = worker(&store, &owner).await;
-        let mgr = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        let mgr = scoped_manager(&store, &owner, w).await;
         let hr = actor_with(&store, &owner, &[AccessRole::HrAdmin]).await;
         let a = request_action(&store, &mgr, hire(w, PAST)).await.unwrap();
         let done = approve_action(&store, &hr, a.id, no_note(), day(TODAY))
@@ -948,7 +989,7 @@ mod tests {
     async fn manager_can_request_but_not_approve() {
         let (store, owner) = setup().await;
         let w = worker(&store, &owner).await;
-        let mgr = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        let mgr = scoped_manager(&store, &owner, w).await;
         let a = request_action(&store, &mgr, hire(w, PAST)).await.unwrap();
         assert!(matches!(
             approve_action(&store, &mgr, a.id, no_note(), day(TODAY)).await,
@@ -999,8 +1040,8 @@ mod tests {
     async fn cancel_only_while_pending_and_by_requester_or_approver() {
         let (store, owner) = setup().await;
         let w = worker(&store, &owner).await;
-        let mgr = actor_with(&store, &owner, &[AccessRole::Manager]).await;
-        let other = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        let mgr = scoped_manager(&store, &owner, w).await;
+        let other = scoped_manager(&store, &owner, w).await;
         let a = request_action(&store, &mgr, hire(w, PAST)).await.unwrap();
         assert!(matches!(
             cancel_action(&store, &other, a.id).await,
@@ -1331,7 +1372,7 @@ mod tests {
     async fn approved_action_can_be_cancelled_by_an_approver_only() {
         let (store, owner) = setup().await;
         let w = worker(&store, &owner).await;
-        let mgr = actor_with(&store, &owner, &[AccessRole::Manager]).await;
+        let mgr = scoped_manager(&store, &owner, w).await;
         let a = request_action(&store, &mgr, hire(w, "2026-07-01"))
             .await
             .unwrap();

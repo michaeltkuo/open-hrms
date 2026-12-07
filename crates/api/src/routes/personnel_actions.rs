@@ -153,6 +153,36 @@ async fn worker_history(
 
 #[cfg(test)]
 mod tests {
+
+    /// A manager with no linked worker, scoped (over HTTP) to the legal employer of `worker`.
+    async fn scoped_manager(app: &TestApp, worker: &str) -> String {
+        let (s, w) = app.get(&format!("/api/v1/workers/{worker}")).await;
+        assert_eq!(s, 200, "{w}");
+        let employer = w["legal_employer_id"].as_str().unwrap();
+        let (s, u) = app
+            .post(
+                "/api/v1/users",
+                serde_json::json!({ "email": format!("{}@test.dev", hrms_core::ids::new_id()), "display_name": "M", "roles": ["manager"] }),
+            )
+            .await;
+        assert_eq!(s, 201, "{u}");
+        let user_id = u["id"].as_str().unwrap();
+        let (s, b) = app
+            .post(
+                &format!("/api/v1/users/{user_id}/scopes"),
+                serde_json::json!({ "kind": "legal_employer", "ref_id": employer }),
+            )
+            .await;
+        assert_eq!(s, 201, "{b}");
+        let (s, t) = app
+            .post(
+                "/api/v1/tokens",
+                serde_json::json!({ "user_id": user_id, "name": "t", "actor_type": "user" }),
+            )
+            .await;
+        assert_eq!(s, 201, "{t}");
+        t["token"].as_str().unwrap().to_string()
+    }
     use crate::testing::TestApp;
     use serde_json::{Value, json};
 
@@ -390,7 +420,7 @@ mod tests {
     async fn manager_request_only_and_bad_input_is_422() {
         let app = TestApp::new().await;
         let w = candidate(&app).await;
-        let manager = app.token_for(&["manager"]).await;
+        let manager = scoped_manager(&app, &w).await;
 
         let (s, body) = app
             .post_as(
