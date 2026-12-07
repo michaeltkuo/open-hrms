@@ -936,3 +936,244 @@ export interface ShiftSwap {
 export interface OfferInput {
   worker_ids: Uuid[];
 }
+
+// ---- WP-312: time entries, timesheets, work logs, pay schedules, webhooks (mirrors crates/core) ----
+
+/** Minutes are integers (crates/core/src/time.rs `Minutes`, serialized as a plain number). */
+
+
+/** The signed-in user from `GET /me` (crates/store/src/users.rs `User`). Used to hide actions the API forbids. */
+export interface CurrentUser {
+  id: Uuid;
+  organization_id: Uuid;
+  email: string;
+  display_name: string;
+  worker_id: Uuid | null;
+  roles: AccessRole[];
+  active: boolean;
+  created_at: string;
+}
+
+/** A paid or unpaid break inside a time entry. `end` is null while the break is open. */
+export interface Break {
+  start: string;
+  end: string | null;
+  paid: boolean;
+}
+
+export type EntrySource = "clock" | "manual" | "import";
+
+export type TimeException = "missed_punch" | "overlap" | "long_shift" | "far_from_schedule" | "unscheduled";
+
+export interface TimeEntry {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  role_id: Uuid;
+  location_id: Uuid | null;
+  shift_id: Uuid | null;
+  clock_in: string;
+  clock_out: string | null;
+  breaks: Break[];
+  source: EntrySource;
+  notes: string | null;
+  /** "YYYY-MM-DD" */
+  work_date: string;
+  locked: boolean;
+  voided: boolean;
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A time entry with computed minutes and exception flags (`GET /time-entries`, `GET /time-entries/{id}`). */
+export interface EntryView {
+  entry: TimeEntry;
+  worked_minutes: Minutes | null;
+  exceptions: TimeException[];
+}
+
+/** One change to a time entry (`GET /time-entries/{id}/history`). */
+export interface EntryRevision {
+  id: Uuid;
+  entry_id: Uuid;
+  changed_by: Uuid;
+  reason: string;
+  before: TimeEntry;
+  after: TimeEntry;
+  at: string;
+}
+
+/** POST /time-entries body (manual entry for a missed punch). */
+export interface NewTimeEntry {
+  worker_id: Uuid;
+  role_id: Uuid;
+  location_id?: Uuid | null;
+  shift_id?: Uuid | null;
+  clock_in: string;
+  clock_out: string;
+  breaks?: Break[];
+  notes?: string | null;
+  reason: string;
+}
+
+/** PATCH /time-entries/{id} body. Omit a field to leave it unchanged; `reason` is always required. */
+export interface UpdateTimeEntryInput {
+  clock_in?: string;
+  clock_out?: string | null;
+  notes?: string | null;
+  reason: string;
+}
+
+
+export interface TimesheetComment {
+  author: Uuid;
+  text: string;
+  at: string;
+}
+
+export interface Timesheet {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  pay_period_id: Uuid;
+  status: TimesheetStatus;
+  submitted_at: string | null;
+  approved_by: Uuid | null;
+  approved_at: string | null;
+  locked_at: string | null;
+  comments: TimesheetComment[];
+  created_at: string;
+  updated_at: string;
+}
+
+/** A pair serialized as a JSON array: [ "YYYY-MM-DD", minutes ]. */
+export type DateMinutes = [string, Minutes];
+
+/** `GET /workers/{id}/timesheets/{period_id}`: the timesheet, its period, entries and summary. */
+export interface TimesheetView {
+  timesheet: Timesheet;
+  period: PayPeriod;
+  entries: EntryView[];
+  days: DateMinutes[];
+  total: Minutes;
+  /** Keyed by the Sunday that starts each workweek. */
+  weeks: DateMinutes[];
+  exceptions: number;
+}
+
+/** One id's outcome from `POST /timesheets/bulk-approve`. */
+export interface BulkResult {
+  id: Uuid;
+  ok: boolean;
+  error: string | null;
+}
+
+
+export interface WorkLog {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  /** "YYYY-MM-DD" */
+  work_date: string;
+  role_id: Uuid | null;
+  shift_id: Uuid | null;
+  event_id: Uuid | null;
+  description: string;
+  quantity: number | null;
+  minutes: Minutes | null;
+  amount: Cents | null;
+  status: WorkLogStatus;
+  submitted_by: Uuid;
+  decided_by: Uuid | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  payment_id: Uuid | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Body for `POST /work-logs/{id}/approve` and `/reject`. `note` is required when rejecting. */
+export interface WorkLogDecisionInput {
+  note?: string | null;
+}
+
+export type Frequency = "weekly" | "biweekly" | "semi_monthly" | "monthly";
+
+
+export interface PaySchedule {
+  id: Uuid;
+  organization_id: Uuid;
+  legal_employer_id: Uuid;
+  name: string;
+  frequency: Frequency;
+  /** "YYYY-MM-DD" */
+  anchor_start: string;
+  /** Pay date = period end + this many days (0..=31). */
+  pay_day_offset_days: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /pay-schedules body. */
+export interface NewPaySchedule {
+  legal_employer_id: Uuid;
+  name: string;
+  frequency: Frequency;
+  anchor_start: string;
+  pay_day_offset_days: number;
+}
+
+/** PATCH /pay-schedules/{id} body. Omit to leave unchanged. */
+export interface UpdatePaySchedule {
+  name?: string;
+  pay_day_offset_days?: number;
+  active?: boolean;
+}
+
+export interface PayPeriod {
+  id: Uuid;
+  organization_id: Uuid;
+  schedule_id: Uuid;
+  /** "YYYY-MM-DD" */
+  start_date: string;
+  /** "YYYY-MM-DD" */
+  end_date: string;
+  /** "YYYY-MM-DD" */
+  pay_date: string;
+  status: PeriodStatus;
+  created_at: string;
+}
+
+export interface WebhookSubscription {
+  id: Uuid;
+  organization_id: Uuid;
+  url: string;
+  events: string[];
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Returned by create and rotate-secret only. `secret` is shown once and never returned again. */
+export interface CreatedWebhookSubscription extends WebhookSubscription {
+  secret: string;
+}
+
+export type DeliveryStatus = "queued" | "delivered" | "failed";
+
+export interface WebhookDelivery {
+  id: Uuid;
+  subscription_id: Uuid;
+  event_id: Uuid;
+  event: string;
+  status: DeliveryStatus;
+  attempts: number;
+  /** HTTP status of the last attempt; null when the request never got a response. */
+  last_status: number | null;
+  last_error: string | null;
+  next_attempt_at: string;
+  delivered_at: string | null;
+  created_at: string;
+}

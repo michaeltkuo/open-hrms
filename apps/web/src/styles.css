@@ -105,3 +105,11 @@ ul.plain li { padding: 2px 0; }
 .shift input[type="checkbox"] { width: auto; margin-top: 3px; }
 .shift-form { max-width: 880px; }
 @media (max-width: 900px) { .week { grid-template-columns: 1fr; } .week-day { min-height: 0; } }
+
+/* WP-312 */
+.banner.ok { background: #eef6f3; border: 1px solid #cfe5dd; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; }
+input[type="checkbox"] { width: auto; }
+fieldset.field { border: 0; padding: 0; margin: 0; }
+fieldset.field legend { color: var(--muted); font-size: 0.88rem; padding: 0; margin-bottom: 4px; }
+fieldset.field label { display: flex; align-items: center; gap: 6px; }
+code.secret { display: block; word-break: break-all; background: #fafaf8; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; font-size: 0.9rem; }
