@@ -77,7 +77,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 - Time-off denial and timesheet approval don't notify the worker; self-approval of one's own timesheet isn't blocked (WP-306, WP-402).
 - HR case and training attachments show without a download link (an anchor can't send the bearer token) (WP-511).
 - Workers can't report a concern anonymously (`NewSelfCase` has no anonymous flag) (WP-513).
-- Year-to-date earnings report counts pay runs only, not contractor payments recorded outside runs (WP-506). Duplicate `TrainingItemStanding`, `ShiftSwap`, `OnboardingTask` and `OnboardingChecklist` declarations in web `lib/types.ts` (they merge; clean up).
+- Year-to-date earnings report counts pay runs only, not contractor payments recorded outside runs (WP-506). Duplicate `TrainingItemStanding`, `CurrentUser`, `ShiftSwap`, `OnboardingTask` and `OnboardingChecklist` declarations in web `lib/types.ts` (they merge; clean up).
 - Manager scoping to their own reports (PLT-2, v0.5).
 
 ## v0.3–v0.5 (built in parallel)
@@ -120,7 +120,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-409](work-packages/WP-409-mcp-v04.md) | MCP tools v0.4 | 401–408 | ⬜ |
 | [WP-411](work-packages/WP-411-time-off.md) | Web: time off | 401, 402 | ✅ |
 | [WP-412](work-packages/WP-412-pay.md) | Web: pay runs, inputs, exports, contractor payments, year-end | 404–408 | ⬜ |
-| [WP-413](work-packages/WP-413-portal-v04.md) | Portal: time off, pay and tax documents | 401–408 | ⬜ |
+| [WP-413](work-packages/WP-413-portal-v04.md) | Portal: time off, pay and tax documents | 401–408 | ✅ |
 
 ### v0.5 People management
 
@@ -137,6 +137,6 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-509](work-packages/WP-509-scopes.md) | Scoped permissions (PLT-2) | last | ⬜ |
 | [WP-510](work-packages/WP-510-mcp-v05.md) | MCP tools v0.5 | 501–508 | ⬜ |
 | [WP-511](work-packages/WP-511-people.md) | Web: people management | 501–505 | ✅ |
-| [WP-512](work-packages/WP-512-reports.md) | Web: reports, compliance, terminology | 506–508 | ⬜ |
+| [WP-512](work-packages/WP-512-reports.md) | Web: reports, compliance, terminology | 506–508 | ✅ |
 | [WP-513](work-packages/WP-513-portal-v05.md) | Portal: feedback, goals, training, cases, offboarding | 501–505 | ✅ |
 | [WP-514](work-packages/WP-514-people-api-gaps.md) | API gaps for the people pages: case parties, case assignees, worker training items; wire them in | 511, 513 | ✅ |
