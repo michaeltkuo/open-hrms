@@ -65,7 +65,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | [WP-214](work-packages/WP-214-web-admin-v02.md) | Web: notifications, users, pending, import, documents, agreements | E | 202–208 | ✅ |
 | [WP-215](work-packages/WP-215-web-offers-onboarding.md) | Web: templates, offers, onboarding, policies | E | 209–212 | ✅ |
 | [WP-216](work-packages/WP-216-worker-portal.md) | Web: worker portal + public offer/invite/reset pages | E | 203, 210–212 | ✅ |
-| [WP-217](work-packages/WP-217-integration.md) | Integration: hourly loop also expires offers and sends onboarding reminders; end-to-end smoke test (offer → accept → onboard) | F | all | ⬜ |
+| [WP-217](work-packages/WP-217-integration.md) | Integration: hourly loop also expires offers and sends onboarding reminders; end-to-end smoke test (offer → accept → onboard) | F | all | ✅ |
 
 ### Deferred from the trial (not in v0.1.1)
 - A work location under an inactive legal employer can't be edited at all, not even deactivated (WP-113 check is too broad).
@@ -73,7 +73,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 - Investigator role has no access until HR cases (v0.5).
 - Job roles' pay basis lacks `per_unit` and `commission` (agreements have them), so the events-studio starter kit's Editor role uses project_fee. Add both bases to roles (found by WP-508).
 - HR cases: investigators can't upload evidence themselves (needs DocumentsWrite + ConfidentialAccess); offboarding can't be cancelled; approved future time off isn't reversed at offboarding.
-- Offer expiry and other periodic jobs need the scheduler (WP-217).
+
 - Time-off denial and timesheet approval don't notify the worker; self-approval of one's own timesheet isn't blocked (WP-306, WP-402).
 - HR case and training attachments show without a download link (an anchor can't send the bearer token) (WP-511).
 - Workers can't report a concern anonymously (`NewSelfCase` has no anonymous flag) (WP-513).
