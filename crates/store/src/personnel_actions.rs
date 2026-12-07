@@ -442,6 +442,26 @@ pub async fn cancel_action(store: &Store, actor: &Actor, id: Uuid) -> Result<Per
     Ok(after)
 }
 
+/// Cancels a personnel action that has not taken effect yet (pending or approved), inside the
+/// caller's transaction, for a workflow that is being called off (e.g. a cancelled offboarding).
+/// The caller has already checked its own permission. Returns whether the action was cancelled; an
+/// applied, rejected, failed or already cancelled action is left as it is.
+pub async fn cancel_unapplied_in_tx(tx: &mut Tx, actor: &Actor, id: Uuid) -> Result<bool> {
+    let before = load_action(tx, actor.organization_id, id).await?;
+    if !matches!(
+        before.status,
+        ActionStatus::Pending | ActionStatus::Approved
+    ) {
+        return Ok(false);
+    }
+    let mut after = before.clone();
+    after.status = ActionStatus::Cancelled;
+    after.updated_at = now();
+    update_action(tx, &after).await?;
+    audit::record(tx, actor, "cancel", ACTION, id, Some(&before), Some(&after)).await?;
+    Ok(true)
+}
+
 /// Applies every approved action whose effective date is on or before `today`, as the system actor.
 /// Each action runs in its own transaction, so one failure does not block the others.
 ///

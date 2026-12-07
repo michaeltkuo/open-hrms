@@ -563,6 +563,10 @@ pub async fn cancel_offboarding(
         Some(&after),
     )
     .await?;
+    // The termination it requested is called off too, unless it has already taken effect.
+    if let Some(action_id) = before.personnel_action_id {
+        personnel_actions::cancel_unapplied_in_tx(&mut tx, actor, action_id).await?;
+    }
     let open_tasks = load_tasks(&mut tx, org, id).await?;
     for task in open_tasks
         .into_iter()
@@ -1359,6 +1363,19 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(cancels, 1);
+
+        // The termination it requested is cancelled with it.
+        let action_id = detail
+            .offboarding
+            .personnel_action_id
+            .expect("starting an offboarding requests the termination");
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM personnel_actions WHERE id = ?")
+                .bind(action_id)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(status, "cancelled");
 
         // Not open any more: a second cancel is a conflict, and nothing else changes.
         assert!(matches!(

@@ -67,15 +67,14 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 | [WP-216](work-packages/WP-216-worker-portal.md) | Web: worker portal + public offer/invite/reset pages | E | 203, 210–212 | ✅ |
 | [WP-217](work-packages/WP-217-integration.md) | Integration: hourly loop also expires offers and sends onboarding reminders; end-to-end smoke test (offer → accept → onboard) | F | all | ✅ |
 
-### Deferred from the trial (not in v0.1.1)
-- A work location under an inactive legal employer can't be edited at all, not even deactivated (WP-113 check is too broad).
+### Deferred (open findings)
 - Employees may edit only custom fields marked employee-editable (F16): add with the v0.2 portal or v0.5 permissions.
-- Job roles' pay basis lacks `per_unit` and `commission` (agreements have them), so the events-studio starter kit's Editor role uses project_fee. Add both bases to roles (found by WP-508).
-- HR cases: investigators can't upload evidence themselves (needs DocumentsWrite + ConfidentialAccess); offboarding can't be cancelled; approved future time off isn't reversed at offboarding.
-- Time-off denial and timesheet approval don't notify the worker; self-approval of one's own timesheet isn't blocked (WP-306, WP-402).
+- HR cases: investigators can't upload evidence themselves (needs DocumentsWrite + ConfidentialAccess).
 - HR case and training attachments show without a download link (an anchor can't send the bearer token) (WP-511).
 - Workers can't report a concern anonymously (`NewSelfCase` has no anonymous flag) (WP-513).
-- Year-to-date earnings report counts pay runs only, not contractor payments recorded outside runs (WP-506). Duplicate `TrainingItemStanding`, `CurrentUser`, `ShiftSwap`, `OnboardingTask` and `OnboardingChecklist` declarations in web `lib/types.ts` (they merge; clean up).
+- Year-to-date earnings report counts pay runs only, not contractor payments recorded outside runs (WP-506).
+- The events-studio starter kit's Editor role still uses project_fee; switch it to per_unit now that roles allow it.
+- Cancelling an offboarding doesn't restore the shifts it released.
 - A scoped manager still sees the names of out-of-scope assignees on shifts they can see (WP-509).
 
 ## v0.3–v0.5 (built in parallel)
@@ -138,4 +137,4 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-512](work-packages/WP-512-reports.md) | Web: reports, compliance, terminology | 506–508 | ✅ |
 | [WP-513](work-packages/WP-513-portal-v05.md) | Portal: feedback, goals, training, cases, offboarding | 501–505 | ✅ |
 | [WP-514](work-packages/WP-514-people-api-gaps.md) | API gaps for the people pages: case parties, case assignees, worker training items; wire them in | 511, 513 | ✅ |
-| [WP-515](work-packages/WP-515-hardening.md) | Hardening: role pay bases, location deactivation, notifications, no self-approval, cancel offboarding, time off at offboarding, web type cleanup | 509 | ⬜ |
+| [WP-515](work-packages/WP-515-hardening.md) | Hardening: role pay bases, location deactivation, notifications, no self-approval, cancel offboarding, time off at offboarding, web type cleanup | 509 | ✅ |
