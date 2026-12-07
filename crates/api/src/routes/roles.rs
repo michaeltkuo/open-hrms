@@ -2,7 +2,7 @@
 //! Paths: list = GET /job-roles, create = POST /job-roles (201), get = GET /job-roles/{id},
 //! update = PATCH /job-roles/{id}.
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use hrms_core::roles::*;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::ApiResult;
-use crate::extract::{Auth, Json};
+use crate::extract::{Auth, Json, Path, Query};
 
 type Out<T> = ApiResult<axum::Json<T>>;
 type Created<T> = ApiResult<(StatusCode, axum::Json<T>)>;
@@ -209,5 +209,16 @@ mod tests {
         assert_eq!(body["error"]["code"], "forbidden");
         let (status, _) = app.get_as("/api/v1/job-roles", &token).await;
         assert_eq!(status, 200);
+    }
+
+    #[tokio::test]
+    async fn unicode_case_variant_name_is_409_without_sqlite_text() {
+        let app = TestApp::new().await;
+        let (status, _) = app.post("/api/v1/job-roles", sample("Ünïcode")).await;
+        assert_eq!(status, 201);
+        let (status, body) = app.post("/api/v1/job-roles", sample("üNÏCODE")).await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["error"]["message"], "name already in use");
+        assert!(!body.to_string().contains("UNIQUE"), "{body}");
     }
 }

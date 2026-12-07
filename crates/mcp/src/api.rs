@@ -35,7 +35,7 @@ impl ApiClient {
         path: &str,
         query: &[(String, String)],
         body: Option<&Value>,
-    ) -> Result<Value, String> {
+    ) -> Result<(u16, Value), String> {
         let url = format!("{}{}", self.base, path);
         let mut req = self.http.request(method, &url).bearer_auth(&self.token);
         if !query.is_empty() {
@@ -59,7 +59,7 @@ impl ApiClient {
             serde_json::from_str(&text).unwrap_or(Value::String(text))
         };
         if status.is_success() {
-            Ok(parsed)
+            Ok((status.as_u16(), parsed))
         } else {
             Err(describe_error(status.as_u16(), &parsed))
         }

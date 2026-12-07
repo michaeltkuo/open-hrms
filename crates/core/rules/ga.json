@@ -1,0 +1,16 @@
+{
+  "code": "GA",
+  "minimum_wage": [
+    {"effective": "1997-09-01", "cents": 515, "source": "O.C.G.A. 34-4-3"}
+  ],
+  "new_hire_report_days": 10,
+  "everify": {"min_employees": 11, "source": "O.C.G.A. 13-10-91; 36-60-6"},
+  "withholding_form": "G-4",
+  "separation_notice": {"form": "DOL-800", "source": "Ga. Comp. R. & Regs. 300-2-4-.02"},
+  "verify": [
+    "New-hire report due within 10 days (HR-COVERAGE §4)",
+    "E-Verify applies to private employers over 10 employees (HR-COVERAGE §4)",
+    "Separation notice form DOL-800 (HR-COVERAGE §4)",
+    "Effective date 1997-09-01 for the $5.15 state rate is inferred from the federal rate of the same amount; confirm against O.C.G.A. 34-4-3"
+  ]
+}

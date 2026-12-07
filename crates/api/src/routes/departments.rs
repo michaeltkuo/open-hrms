@@ -2,7 +2,7 @@
 //! list = GET /departments (?include_inactive=true), create = POST /departments (201),
 //! get = GET /departments/{id}, update = PATCH /departments/{id}.
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use hrms_core::departments::*;
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::ApiResult;
-use crate::extract::{Auth, Json};
+use crate::extract::{Auth, Json, Path, Query};
 
 type Out<T> = ApiResult<axum::Json<T>>;
 type Created<T> = ApiResult<(StatusCode, axum::Json<T>)>;
@@ -154,14 +154,19 @@ mod tests {
             "would create a cycle"
         );
 
-        // Deactivating a parent with an active child: 409.
+        // Deactivating a parent with an active child: 422 on active.
         let (status, body) = app
             .patch(
                 &format!("/api/v1/departments/{}", root["id"].as_str().unwrap()),
                 json!({ "active": false }),
             )
             .await;
-        assert_eq!(status, 409, "{body}");
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "active");
+        assert_eq!(
+            body["error"]["fields"][0]["message"],
+            "has active sub-departments"
+        );
 
         // Default list hides inactive departments; include_inactive shows them.
         let (status, body) = app
@@ -195,6 +200,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn null_clears_and_inactive_parent_is_422() {
+        let app = TestApp::new().await;
+        let (status, root) = app
+            .post(
+                "/api/v1/departments",
+                json!({ "name": "Ops", "code": "OPS" }),
+            )
+            .await;
+        assert_eq!(status, 201, "{root}");
+        let root_path = format!("/api/v1/departments/{}", root["id"].as_str().unwrap());
+        let (status, child) = app
+            .post(
+                "/api/v1/departments",
+                json!({ "name": "Field", "code": "FLD", "parent_id": root["id"] }),
+            )
+            .await;
+        assert_eq!(status, 201, "{child}");
+        let child_path = format!("/api/v1/departments/{}", child["id"].as_str().unwrap());
+
+        // null clears the code and the parent.
+        let (status, body) = app
+            .patch(&child_path, json!({ "code": null, "parent_id": null }))
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body["code"].is_null());
+        assert!(body["parent_id"].is_null());
+
+        // Put the child back under the root, then deactivate the child first.
+        let (status, body) = app
+            .patch(&child_path, json!({ "parent_id": root["id"] }))
+            .await;
+        assert_eq!(status, 200, "{body}");
+        let (status, body) = app.patch(&child_path, json!({ "active": false })).await;
+        assert_eq!(status, 200, "{body}");
+        let (status, body) = app.patch(&root_path, json!({ "active": false })).await;
+        assert_eq!(status, 200, "{body}");
+
+        // An active department under the inactive parent: 422 on parent_id.
+        let (status, body) = app.patch(&child_path, json!({ "active": true })).await;
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(body["error"]["fields"][0]["field"], "parent_id");
+        assert_eq!(body["error"]["fields"][0]["message"], "parent is inactive");
+    }
+
+    #[tokio::test]
     async fn managers_get_403_on_write() {
         let app = TestApp::new().await;
         let token = app.token_for(&["manager"]).await;
@@ -203,5 +253,25 @@ mod tests {
             .await;
         assert_eq!(status, 403, "{body}");
         assert_eq!(body["error"]["code"], "forbidden");
+    }
+
+    #[tokio::test]
+    async fn department_code_is_unique_ignoring_case() {
+        let app = TestApp::new().await;
+        let (status, body) = app
+            .post(
+                "/api/v1/departments",
+                json!({ "name": "Ops", "code": "ab" }),
+            )
+            .await;
+        assert_eq!(status, 201, "{body}");
+        let (status, body) = app
+            .post(
+                "/api/v1/departments",
+                json!({ "name": "Sales", "code": "AB" }),
+            )
+            .await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["error"]["message"], "code already in use");
     }
 }

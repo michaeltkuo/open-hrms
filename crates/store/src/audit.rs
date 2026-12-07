@@ -7,7 +7,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::db::{Tx, db_err, now};
+use crate::db::{Page, Tx, db_err, now};
 
 /// Writes one audit entry. `before` / `after` are serialized to JSON; pass `None::<&()>` when absent.
 pub async fn record<B: Serialize, A: Serialize>(
@@ -58,28 +58,57 @@ pub struct AuditEntry {
 pub struct AuditQuery {
     pub entity_type: Option<String>,
     pub entity_id: Option<Uuid>,
-    pub limit: Option<i64>,
 }
 
-/// Newest first.
+/// Newest first, the first 100 matching entries. Use `list_page` for paging.
 pub async fn list(store: &Store, actor: &Actor, q: &AuditQuery) -> Result<Vec<AuditEntry>> {
+    let page = Page {
+        limit: 100,
+        offset: 0,
+    };
+    Ok(list_page(store, actor, q, page).await?.0)
+}
+
+/// Newest first. Returns one page and the total number of matching entries (before paging).
+pub async fn list_page(
+    store: &Store,
+    actor: &Actor,
+    q: &AuditQuery,
+    page: Page,
+) -> Result<(Vec<AuditEntry>, i64)> {
     actor.require(Permission::AuditRead)?;
-    sqlx::query_as::<_, AuditEntry>(
-        "SELECT id, actor_user_id, actor_type, action, entity_type, entity_id, before_json, after_json, at
-         FROM audit_log
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log
          WHERE organization_id = ?
            AND (? IS NULL OR entity_type = ?)
-           AND (? IS NULL OR entity_id = ?)
-         ORDER BY at DESC, id DESC
-         LIMIT ?",
+           AND (? IS NULL OR entity_id = ?)",
     )
     .bind(actor.organization_id)
     .bind(&q.entity_type)
     .bind(&q.entity_type)
     .bind(q.entity_id)
     .bind(q.entity_id)
-    .bind(q.limit.unwrap_or(100).clamp(1, 1000))
+    .fetch_one(&store.pool)
+    .await
+    .map_err(db_err)?;
+    let rows = sqlx::query_as::<_, AuditEntry>(
+        "SELECT id, actor_user_id, actor_type, action, entity_type, entity_id, before_json, after_json, at
+         FROM audit_log
+         WHERE organization_id = ?
+           AND (? IS NULL OR entity_type = ?)
+           AND (? IS NULL OR entity_id = ?)
+         ORDER BY at DESC, id DESC
+         LIMIT ? OFFSET ?",
+    )
+    .bind(actor.organization_id)
+    .bind(&q.entity_type)
+    .bind(&q.entity_type)
+    .bind(q.entity_id)
+    .bind(q.entity_id)
+    .bind(page.limit)
+    .bind(page.offset)
     .fetch_all(&store.pool)
     .await
-    .map_err(db_err)
+    .map_err(db_err)?;
+    Ok((rows, total))
 }

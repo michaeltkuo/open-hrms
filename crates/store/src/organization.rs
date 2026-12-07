@@ -17,6 +17,74 @@ const LOCATION: &str = "work_location";
 
 // ---------- legal employers ----------
 
+/// True when another legal employer in the organization already has this name (case-insensitive,
+/// Unicode-aware). `except` is the employer being changed. Inactive employers count.
+async fn employer_name_taken(
+    conn: &mut sqlx::sqlite::SqliteConnection,
+    org: Uuid,
+    name: &str,
+    except: Option<Uuid>,
+) -> Result<bool> {
+    let rows = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT id, name FROM legal_employers WHERE organization_id = ?",
+    )
+    .bind(org)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    let wanted = name.to_lowercase();
+    Ok(rows
+        .iter()
+        .any(|(id, n)| Some(*id) != except && n.to_lowercase() == wanted))
+}
+
+/// True when another active legal employer already has this EIN.
+async fn active_ein_taken(
+    conn: &mut sqlx::sqlite::SqliteConnection,
+    org: Uuid,
+    ein: &str,
+    except: Option<Uuid>,
+) -> Result<bool> {
+    let (count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM legal_employers
+         WHERE organization_id = ? AND active = 1 AND ein = ? AND id IS NOT ?",
+    )
+    .bind(org)
+    .bind(ein)
+    .bind(except)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    Ok(count > 0)
+}
+
+/// True when another work location under the same employer already has this name
+/// (case-insensitive, Unicode-aware). Inactive locations count.
+async fn location_name_taken(
+    conn: &mut sqlx::sqlite::SqliteConnection,
+    org: Uuid,
+    employer_id: Uuid,
+    name: &str,
+    except: Option<Uuid>,
+) -> Result<bool> {
+    let rows = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT id, name FROM work_locations WHERE organization_id = ? AND legal_employer_id = ?",
+    )
+    .bind(org)
+    .bind(employer_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    let wanted = name.to_lowercase();
+    Ok(rows
+        .iter()
+        .any(|(id, n)| Some(*id) != except && n.to_lowercase() == wanted))
+}
+
+fn name_in_use(field: &str) -> Error {
+    Error::Conflict(format!("{field} already in use"))
+}
+
 #[derive(sqlx::FromRow)]
 struct EmployerRow {
     id: Uuid,
@@ -75,6 +143,14 @@ pub async fn create_legal_employer(
         updated_at: t,
     };
     let mut tx = store.begin().await?;
+    if employer_name_taken(&mut tx, actor.organization_id, &e.name, None).await? {
+        return Err(name_in_use("name"));
+    }
+    if let Some(ein) = &e.ein
+        && active_ein_taken(&mut tx, actor.organization_id, ein, None).await?
+    {
+        return Err(name_in_use("ein"));
+    }
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO legal_employers ({EMPLOYER_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )))
@@ -157,6 +233,18 @@ pub async fn update_legal_employer(
     }
     after.updated_at = now();
     let mut tx = store.begin().await?;
+    if after.name != before.name
+        && employer_name_taken(&mut tx, actor.organization_id, &after.name, Some(id)).await?
+    {
+        return Err(name_in_use("name"));
+    }
+    if let Some(ein) = &after.ein
+        && after.active
+        && (after.ein != before.ein || after.active != before.active)
+        && active_ein_taken(&mut tx, actor.organization_id, ein, Some(id)).await?
+    {
+        return Err(name_in_use("ein"));
+    }
     sqlx::query(
         "UPDATE legal_employers SET name = ?, ein = ?, address_line1 = ?, address_line2 = ?, address_city = ?, address_state = ?,
          address_postal_code = ?, active = ?, updated_at = ? WHERE organization_id = ? AND id = ?",
@@ -232,6 +320,18 @@ impl From<LocationRow> for WorkLocation {
 
 const LOCATION_COLS: &str = "id, organization_id, legal_employer_id, name, address_line1, address_line2, address_city, address_state, address_postal_code, time_zone, active, created_at, updated_at";
 
+/// Work locations can only be created or changed under an active legal employer (WP-113).
+fn require_active_employer(employer: &LegalEmployer) -> Result<()> {
+    if employer.active {
+        Ok(())
+    } else {
+        Err(Error::Validation(vec![hrms_core::FieldError::new(
+            "legal_employer_id",
+            "is inactive",
+        )]))
+    }
+}
+
 pub async fn create_work_location(
     store: &Store,
     actor: &Actor,
@@ -239,8 +339,8 @@ pub async fn create_work_location(
 ) -> Result<WorkLocation> {
     actor.require(Permission::OrgWrite)?;
     validate_new_work_location(&input)?;
-    // Cross-entity check: the employer must exist in this organization.
-    get_legal_employer(store, actor, input.legal_employer_id)
+    // Cross-entity check: the employer must exist in this organization and be active (WP-113).
+    let employer = get_legal_employer(store, actor, input.legal_employer_id)
         .await
         .map_err(|_| {
             Error::Validation(vec![hrms_core::FieldError::new(
@@ -248,6 +348,7 @@ pub async fn create_work_location(
                 "does not exist",
             )])
         })?;
+    require_active_employer(&employer)?;
     let t = now();
     let l = WorkLocation {
         id: new_id(),
@@ -261,6 +362,17 @@ pub async fn create_work_location(
         updated_at: t,
     };
     let mut tx = store.begin().await?;
+    if location_name_taken(
+        &mut tx,
+        actor.organization_id,
+        l.legal_employer_id,
+        &l.name,
+        None,
+    )
+    .await?
+    {
+        return Err(name_in_use("name"));
+    }
     sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO work_locations ({LOCATION_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")))
         .bind(l.id)
         .bind(l.organization_id)
@@ -327,6 +439,18 @@ pub async fn update_work_location(
     actor.require(Permission::OrgWrite)?;
     validate_update_work_location(&input)?;
     let before = get_work_location(store, actor, id).await?;
+    // The location's legal employer must be active (WP-113). The one exception: a change
+    // whose only effect is deactivating the location (WP-515) is allowed, so a location
+    // under a closed employer can still be retired.
+    let only_deactivates = input.active == Some(false)
+        && input.name.is_none()
+        && input.address.is_none()
+        && input.time_zone.is_none();
+    if !only_deactivates {
+        require_active_employer(
+            &get_legal_employer(store, actor, before.legal_employer_id).await?,
+        )?;
+    }
     let mut after = before.clone();
     if let Some(name) = input.name {
         after.name = name.trim().to_string();
@@ -342,6 +466,18 @@ pub async fn update_work_location(
     }
     after.updated_at = now();
     let mut tx = store.begin().await?;
+    if after.name != before.name
+        && location_name_taken(
+            &mut tx,
+            actor.organization_id,
+            before.legal_employer_id,
+            &after.name,
+            Some(id),
+        )
+        .await?
+    {
+        return Err(name_in_use("name"));
+    }
     sqlx::query(
         "UPDATE work_locations SET name = ?, address_line1 = ?, address_line2 = ?, address_city = ?, address_state = ?,
          address_postal_code = ?, time_zone = ?, active = ?, updated_at = ? WHERE organization_id = ? AND id = ?",
@@ -377,7 +513,8 @@ pub async fn update_work_location(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audit::{AuditQuery, list as audit_list};
+    use crate::audit::{AuditQuery, list_page as audit_list};
+    use crate::db::Page;
     use crate::testing::{actor_with, setup};
     use hrms_core::auth::AccessRole;
 
@@ -424,9 +561,14 @@ mod tests {
                 entity_id: Some(e.id),
                 ..Default::default()
             },
+            Page {
+                limit: 1000,
+                offset: 0,
+            },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(
             log.iter().map(|l| l.action.as_str()).collect::<Vec<_>>(),
             ["update", "create"]
@@ -467,6 +609,93 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn location_requires_active_employer() {
+        let (store, owner) = setup().await;
+        let e = create_legal_employer(&store, &owner, sample_employer())
+            .await
+            .unwrap();
+        let l = create_work_location(
+            &store,
+            &owner,
+            NewWorkLocation {
+                legal_employer_id: e.id,
+                name: "HQ".into(),
+                address: sample_employer().address,
+                time_zone: "America/New_York".into(),
+            },
+        )
+        .await
+        .unwrap();
+        update_legal_employer(
+            &store,
+            &owner,
+            e.id,
+            UpdateLegalEmployer {
+                active: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        // Neither a new location nor a change to an existing one is allowed under an inactive employer.
+        let new_location = NewWorkLocation {
+            legal_employer_id: e.id,
+            name: "Annex".into(),
+            address: sample_employer().address,
+            time_zone: "America/New_York".into(),
+        };
+        let Err(Error::Validation(errs)) = create_work_location(&store, &owner, new_location).await
+        else {
+            panic!("inactive employer must be rejected")
+        };
+        assert_eq!(errs[0].field, "legal_employer_id");
+        assert!(matches!(
+            update_work_location(
+                &store,
+                &owner,
+                l.id,
+                UpdateWorkLocation {
+                    name: Some("Renamed".into()),
+                    ..Default::default()
+                },
+            )
+            .await,
+            Err(Error::Validation(_))
+        ));
+        // Reactivating, or deactivating together with another change, is still refused.
+        for refused in [
+            UpdateWorkLocation {
+                active: Some(true),
+                ..Default::default()
+            },
+            UpdateWorkLocation {
+                name: Some("Renamed".into()),
+                active: Some(false),
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                update_work_location(&store, &owner, l.id, refused).await,
+                Err(Error::Validation(_))
+            ));
+        }
+        // The only change being `active: false` is allowed, and it is audited as usual.
+        let retired = update_work_location(
+            &store,
+            &owner,
+            l.id,
+            UpdateWorkLocation {
+                active: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!retired.active);
+        assert_eq!(retired.name, "HQ");
     }
 
     #[tokio::test]

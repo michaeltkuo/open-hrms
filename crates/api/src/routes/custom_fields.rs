@@ -1,6 +1,6 @@
 //! Custom field definitions (WP-105). Thin handlers over `hrms_store::custom_fields`.
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use hrms_core::custom_fields::*;
@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::{ApiError, ApiResult};
-use crate::extract::{Auth, Json};
+use crate::extract::{Auth, Json, Path, Query};
 
 type Out<T> = ApiResult<axum::Json<T>>;
 type Created<T> = ApiResult<(StatusCode, axum::Json<T>)>;

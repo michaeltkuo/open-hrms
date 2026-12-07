@@ -29,6 +29,9 @@ export function LoginPage() {
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
       </Field>
       <button type="submit">Sign in</button>
+      <p>
+        <a href="/forgot">Forgot password?</a>
+      </p>
     </form>
   );
 }

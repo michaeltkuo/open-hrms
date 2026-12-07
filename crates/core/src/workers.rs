@@ -3,8 +3,8 @@
 //! Identity and contact fields are editable with `UpdateWorkerProfile`. Employment fields change only
 //! through `EmploymentChange` (used by create and by personnel actions). Sensitive data (TIN, DOB, bank)
 //! lives in `SensitiveData`, which the store encrypts; it is never part of `Worker`.
-use crate::serde_util::double_option;
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use crate::serde_util::{double_option, trimmed_double_opt, trimmed_opt};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -195,12 +195,17 @@ impl Worker {
 
 /// Input for `create_worker`.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewWorker {
     pub legal_first_name: String,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub legal_middle_name: Option<String>,
     pub legal_last_name: String,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub preferred_name: Option<String>,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub email: Option<String>,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub phone: Option<String>,
     pub address: Option<Address>,
     #[serde(default)]
@@ -214,6 +219,7 @@ pub struct NewWorker {
     pub manager_id: Option<Uuid>,
     pub flsa_status: Option<FlsaStatus>,
     pub contractor_entity: Option<ContractorEntity>,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub business_name: Option<String>,
     pub start_date: Option<NaiveDate>,
     pub end_date: Option<NaiveDate>,
@@ -228,14 +234,14 @@ pub struct NewWorker {
 #[serde(deny_unknown_fields)]
 pub struct UpdateWorkerProfile {
     pub legal_first_name: Option<String>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
     pub legal_middle_name: Option<Option<String>>,
     pub legal_last_name: Option<String>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
     pub preferred_name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
     pub email: Option<Option<String>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
     pub phone: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub address: Option<Option<Address>>,
@@ -244,6 +250,7 @@ pub struct UpdateWorkerProfile {
 
 /// Employment fields. Used by `create_worker` (via `NewWorker`) and by personnel actions (WP-104).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EmploymentChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_type: Option<WorkerType>,
@@ -284,7 +291,7 @@ pub struct EmploymentChange {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "double_option"
+        deserialize_with = "trimmed_double_opt"
     )]
     pub business_name: Option<Option<String>>,
     #[serde(
@@ -305,14 +312,18 @@ pub struct EmploymentChange {
 ///
 /// `Debug` is redacted so that the TIN and bank data cannot reach logs by accident.
 #[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SensitiveData {
     /// SSN "123-45-6789" or EIN "12-3456789". Requires `tin_type`.
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub tin: Option<String>,
     pub tin_type: Option<TinType>,
     pub date_of_birth: Option<NaiveDate>,
     /// 9-digit ABA routing number with a valid check digit.
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub bank_routing: Option<String>,
     /// 4–17 digits.
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub bank_account: Option<String>,
 }
 
@@ -322,12 +333,62 @@ impl std::fmt::Debug for SensitiveData {
     }
 }
 
+/// A PATCH of sensitive data (WP-113). Absent fields keep their stored value, `null` clears the
+/// field, and a value replaces it. Unknown keys (for example `ssn`) are rejected.
+///
+/// `Debug` is redacted, like `SensitiveData`.
+#[derive(Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SensitivePatch {
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
+    pub tin: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub tin_type: Option<Option<TinType>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub date_of_birth: Option<Option<NaiveDate>>,
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
+    pub bank_routing: Option<Option<String>>,
+    #[serde(default, deserialize_with = "trimmed_double_opt")]
+    pub bank_account: Option<Option<String>>,
+}
+
+impl SensitivePatch {
+    /// The data after this patch: each present field replaces the current value, null clears it.
+    pub fn apply(&self, current: SensitiveData) -> SensitiveData {
+        let mut out = current;
+        if let Some(v) = &self.tin {
+            out.tin = v.clone();
+        }
+        if let Some(v) = self.tin_type {
+            out.tin_type = v;
+        }
+        if let Some(v) = self.date_of_birth {
+            out.date_of_birth = v;
+        }
+        if let Some(v) = &self.bank_routing {
+            out.bank_routing = v.clone();
+        }
+        if let Some(v) = &self.bank_account {
+            out.bank_account = v.clone();
+        }
+        out
+    }
+}
+
+impl std::fmt::Debug for SensitivePatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SensitivePatch(<redacted>)")
+    }
+}
+
 /// Filters for `list_workers`. `q` matches legal first/last name, preferred name or email, case-insensitively.
+/// Query-string filter: it shares the query with paging (`limit`, `offset`), so unknown keys are not rejected here.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WorkerFilter {
     pub status: Option<WorkerStatus>,
     pub worker_type: Option<WorkerType>,
     pub location_id: Option<Uuid>,
+    #[serde(default, deserialize_with = "trimmed_opt")]
     pub q: Option<String>,
 }
 
@@ -421,14 +482,33 @@ fn check_employment(v: &mut Validator, r: &EmploymentRules) {
             check_opt_text(v, "business_name", r.business_name, 200);
         }
     }
+    if let Some(start) = r.start_date {
+        v.date("start_date", start);
+    }
+    if let Some(end) = r.end_date {
+        v.date("end_date", end);
+    }
     if let (Some(start), Some(end)) = (r.start_date, r.end_date) {
         v.check(end >= start, "end_date", "must be on or after start_date");
     }
 }
 
 /// Validates a new worker: identity, contact, address and employment rules.
+///
+/// Workers always start as candidates (WP-112): activation is a hire action, and an end date is set by a
+/// termination action, so `status` must be `Candidate` and `end_date` must be absent.
 pub fn validate_new_worker(input: &NewWorker) -> Result<()> {
     let mut v = Validator::new();
+    v.check(
+        input.status == WorkerStatus::Candidate,
+        "status",
+        "new workers start as candidates; use a hire action to activate",
+    );
+    v.check(
+        input.end_date.is_none(),
+        "end_date",
+        "set by a termination action",
+    );
     v.required("legal_first_name", &input.legal_first_name, 100);
     check_opt_text(
         &mut v,
@@ -514,6 +594,9 @@ pub fn validate_employment(w: &Worker) -> Result<()> {
 /// Validates sensitive data. `today` bounds the date of birth ("not in the future").
 pub fn validate_sensitive(input: &SensitiveData, today: NaiveDate) -> Result<()> {
     let mut v = Validator::new();
+    if input.tin_type.is_some() && input.tin.is_none() {
+        v.error("tin_type", "set together with tin");
+    }
     if let Some(tin) = &input.tin {
         match input.tin_type {
             None => v.error("tin_type", "is required when tin is given"),
@@ -531,11 +614,7 @@ pub fn validate_sensitive(input: &SensitiveData, today: NaiveDate) -> Result<()>
     }
     if let Some(dob) = input.date_of_birth {
         v.check(dob <= today, "date_of_birth", "must not be in the future");
-        v.check(
-            dob.year() >= 1900,
-            "date_of_birth",
-            "must be on or after 1900-01-01",
-        );
+        v.date("date_of_birth", dob);
     }
     if let Some(routing) = &input.bank_routing {
         v.check(
@@ -547,6 +626,11 @@ pub fn validate_sensitive(input: &SensitiveData, today: NaiveDate) -> Result<()>
     if let Some(account) = &input.bank_account {
         let ok = (4..=17).contains(&account.len()) && account.bytes().all(|b| b.is_ascii_digit());
         v.check(ok, "bank_account", "must be 4 to 17 digits");
+    }
+    match (&input.bank_routing, &input.bank_account) {
+        (Some(_), None) => v.error("bank_account", "set together with bank_routing"),
+        (None, Some(_)) => v.error("bank_routing", "set together with bank_account"),
+        _ => {}
     }
     v.finish()
 }
@@ -570,6 +654,99 @@ pub fn aba_checksum_ok(s: &str) -> bool {
     let d = |i: usize| u32::from(s.as_bytes()[i] - b'0');
     let sum = 3 * (d(0) + d(3) + d(6)) + 7 * (d(1) + d(4) + d(7)) + (d(2) + d(5) + d(8));
     sum % 10 == 0
+}
+
+#[cfg(test)]
+mod input_rules_tests {
+    use super::*;
+    use crate::Error;
+    use serde_json::{Value, json};
+
+    const EMPLOYER_ID: &str = "00000000-0000-0000-0000-000000000001";
+
+    fn new_worker_json() -> Value {
+        json!({
+            "legal_first_name": "Ada",
+            "legal_last_name": "Lovelace",
+            "worker_type": "employee",
+            "legal_employer_id": EMPLOYER_ID,
+            "flsa_status": "non_exempt",
+            "start_date": "2026-01-05"
+        })
+    }
+
+    /// The field names of a validation error, in order (empty when valid).
+    fn field_names(r: Result<()>) -> Vec<String> {
+        match r {
+            Ok(()) => Vec::new(),
+            Err(Error::Validation(errs)) => errs.into_iter().map(|e| e.field).collect(),
+            Err(e) => panic!("unexpected error {e:?}"),
+        }
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected_on_every_input() {
+        let mut v = new_worker_json();
+        assert!(serde_json::from_value::<NewWorker>(v.clone()).is_ok());
+        v["salary"] = json!(1);
+        assert!(serde_json::from_value::<NewWorker>(v).is_err());
+
+        assert!(serde_json::from_value::<UpdateWorkerProfile>(json!({"email": null})).is_ok());
+        assert!(
+            serde_json::from_value::<UpdateWorkerProfile>(json!({"status": "active"})).is_err()
+        );
+        assert!(serde_json::from_value::<EmploymentChange>(json!({"status": "active"})).is_ok());
+        assert!(serde_json::from_value::<EmploymentChange>(json!({"salary": 1})).is_err());
+        assert!(
+            serde_json::from_value::<SensitiveData>(
+                json!({"tin": "123-45-6789", "tin_type": "ssn"})
+            )
+            .is_ok()
+        );
+        assert!(serde_json::from_value::<SensitiveData>(json!({"ssn": "123-45-6789"})).is_err());
+        assert!(serde_json::from_value::<WorkerFilter>(json!({"q": "ada"})).is_ok());
+    }
+
+    #[test]
+    fn optional_text_is_trimmed_and_blank_becomes_none() {
+        let mut v = new_worker_json();
+        v["email"] = json!("  ada@example.com ");
+        v["phone"] = json!("   ");
+        v["preferred_name"] = json!(" Countess ");
+        let w: NewWorker = serde_json::from_value(v).unwrap();
+        assert_eq!(w.email.as_deref(), Some("ada@example.com"));
+        assert_eq!(w.phone, None);
+        assert_eq!(w.preferred_name.as_deref(), Some("Countess"));
+
+        let p: UpdateWorkerProfile =
+            serde_json::from_value(json!({"phone": " ", "email": " a@b.co "})).unwrap();
+        assert_eq!(p.phone, Some(None));
+        assert_eq!(p.email, Some(Some("a@b.co".into())));
+    }
+
+    #[test]
+    fn names_reject_control_characters_and_dates_are_bounded() {
+        let mut v = new_worker_json();
+        v["legal_first_name"] = json!("Ad\u{0}a");
+        let w: NewWorker = serde_json::from_value(v).unwrap();
+        assert_eq!(field_names(validate_new_worker(&w)), ["legal_first_name"]);
+
+        let mut v = new_worker_json();
+        v["start_date"] = json!("1899-12-31");
+        let w: NewWorker = serde_json::from_value(v).unwrap();
+        assert_eq!(field_names(validate_new_worker(&w)), ["start_date"]);
+    }
+
+    #[test]
+    fn sensitive_text_is_trimmed() {
+        let p: SensitivePatch =
+            serde_json::from_value(json!({"bank_account": " 123456789 ", "tin": "  "})).unwrap();
+        assert_eq!(p.bank_account, Some(Some("123456789".into())));
+        assert_eq!(p.tin, Some(None));
+        let d: SensitiveData =
+            serde_json::from_value(json!({"bank_routing": " 011000015 "})).unwrap();
+        assert_eq!(d.bank_routing.as_deref(), Some("011000015"));
+    }
 }
 
 #[cfg(test)]
@@ -722,18 +899,41 @@ mod tests {
     }
 
     #[test]
-    fn end_before_start_rejected() {
-        let w = NewWorker {
-            start_date: NaiveDate::from_ymd_opt(2026, 3, 1),
-            end_date: NaiveDate::from_ymd_opt(2026, 2, 28),
+    fn new_workers_start_as_candidates_without_an_end_date() {
+        for status in [
+            WorkerStatus::Onboarding,
+            WorkerStatus::Active,
+            WorkerStatus::Inactive,
+            WorkerStatus::Terminated,
+        ] {
+            let w = NewWorker {
+                status,
+                ..employee()
+            };
+            assert_eq!(fields(validate_new_worker(&w)), ["status"], "{status:?}");
+        }
+        let ended = NewWorker {
+            end_date: NaiveDate::from_ymd_opt(2026, 3, 1),
             ..employee()
         };
-        assert_eq!(fields(validate_new_worker(&w)), ["end_date"]);
-        let same_day = NewWorker {
+        assert_eq!(fields(validate_new_worker(&ended)), ["end_date"]);
+        let both = NewWorker {
+            status: WorkerStatus::Terminated,
             end_date: NaiveDate::from_ymd_opt(2026, 3, 1),
-            ..w
+            ..employee()
         };
-        assert!(validate_new_worker(&same_day).is_ok());
+        assert_eq!(fields(validate_new_worker(&both)), ["status", "end_date"]);
+    }
+
+    #[test]
+    fn end_before_start_rejected() {
+        // Checked on the whole record (validate_employment): a new worker has no end date.
+        let mut w = worker();
+        w.start_date = NaiveDate::from_ymd_opt(2026, 3, 1);
+        w.end_date = NaiveDate::from_ymd_opt(2026, 2, 28);
+        assert_eq!(fields(validate_employment(&w)), ["end_date"]);
+        w.end_date = NaiveDate::from_ymd_opt(2026, 3, 1);
+        assert!(validate_employment(&w).is_ok());
     }
 
     #[test]
@@ -916,6 +1116,73 @@ mod tests {
             ..Default::default()
         };
         assert!(!format!("{s:?}").contains("6789"));
+    }
+
+    #[test]
+    fn sensitive_patch_keeps_clears_and_replaces() {
+        let current = SensitiveData {
+            tin: Some("123-45-6789".into()),
+            tin_type: Some(TinType::Ssn),
+            date_of_birth: NaiveDate::from_ymd_opt(1990, 4, 12),
+            bank_routing: Some("011000015".into()),
+            bank_account: Some("123456789".into()),
+        };
+        // Absent keeps everything.
+        assert_eq!(SensitivePatch::default().apply(current.clone()), current);
+        // A bank pair replaces together and keeps the TIN and DOB.
+        let bank: SensitivePatch =
+            serde_json::from_str(r#"{"bank_account": "9876543210", "bank_routing": "011000015"}"#)
+                .unwrap();
+        let out = bank.apply(current.clone());
+        assert_eq!(out.bank_account.as_deref(), Some("9876543210"));
+        assert_eq!(out.tin, current.tin);
+        assert_eq!(out.date_of_birth, current.date_of_birth);
+        // Null clears one field.
+        let clear: SensitivePatch = serde_json::from_str(r#"{"date_of_birth": null}"#).unwrap();
+        let out = clear.apply(current.clone());
+        assert_eq!(out.date_of_birth, None);
+        assert_eq!(out.tin, current.tin);
+    }
+
+    #[test]
+    fn sensitive_patch_rejects_unknown_keys() {
+        let r: std::result::Result<SensitivePatch, _> = serde_json::from_str(r#"{"ssn": "123"}"#);
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn sensitive_patch_debug_is_redacted() {
+        let p: SensitivePatch = serde_json::from_str(r#"{"tin": "123-45-6789"}"#).unwrap();
+        assert!(!format!("{p:?}").contains("6789"));
+    }
+
+    #[test]
+    fn tin_type_needs_tin_and_bank_fields_pair_up() {
+        let type_only = SensitiveData {
+            tin_type: Some(TinType::Ssn),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(validate_sensitive(&type_only, today())),
+            ["tin_type"]
+        );
+
+        let routing_only = SensitiveData {
+            bank_routing: Some("011000015".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(validate_sensitive(&routing_only, today())),
+            ["bank_account"]
+        );
+        let account_only = SensitiveData {
+            bank_account: Some("123456789".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            fields(validate_sensitive(&account_only, today())),
+            ["bank_routing"]
+        );
     }
 
     #[test]
