@@ -259,7 +259,7 @@ async fn release_future_shifts(
 ) -> Result<()> {
     let res = sqlx::query(
         "UPDATE shift_assignments SET status = 'dropped'
-         WHERE organization_id = ? AND worker_id = ?
+         WHERE organization_id = ? AND worker_id = ? AND status IN ('assigned', 'offered')
            AND shift_id IN (SELECT id FROM shifts WHERE organization_id = ? AND starts_at > ?)",
     )
     .bind(org)
