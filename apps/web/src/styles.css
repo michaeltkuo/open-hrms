@@ -52,3 +52,23 @@ button.link { background: none; color: var(--accent); padding: 0; }
 .checks legend { color: var(--muted); font-size: 0.88rem; padding: 0 4px; }
 .checks .field { flex-direction: row; align-items: center; }
 input:disabled, select:disabled { background: #f3f3f0; color: var(--muted); }
+
+/* WP-313 */
+.worker-portal button { min-height: 44px; }
+.worker-portal .card { max-width: 720px; }
+.worker-portal .clock-panel { display: flex; flex-direction: column; gap: 12px; align-items: stretch; text-align: center; }
+.worker-portal .clock-time { font-size: 2.5rem; font-weight: 700; margin: 0; font-variant-numeric: tabular-nums; }
+.worker-portal button.big { font-size: 1.1rem; width: 100%; align-self: stretch; }
+.worker-portal button.danger { background: var(--danger); }
+.worker-portal .clock-panel .form { max-width: none; text-align: left; }
+.worker-portal .comment-list { list-style: none; padding: 0; margin: 0 0 12px; }
+.worker-portal .comment-list li { border-bottom: 1px solid var(--border); padding: 8px 0; }
+.worker-portal .comment-list p { margin: 4px 0 0; white-space: pre-wrap; }
+@media (max-width: 600px) {
+  .worker-portal .row { flex-direction: column; }
+  .worker-portal table, .worker-portal tbody, .worker-portal tr, .worker-portal td { display: block; width: 100%; }
+  .worker-portal thead { display: none; }
+  .worker-portal tr { border-bottom: 1px solid var(--border); padding: 8px 0; }
+  .worker-portal td { border: 0; padding: 4px 12px; }
+  .worker-portal table { background: transparent; border: 0; }
+}
