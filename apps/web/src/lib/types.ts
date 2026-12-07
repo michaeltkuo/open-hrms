@@ -542,3 +542,242 @@ export interface ApproveTimeOffRequest {
 export interface DenyTimeOffRequest {
   note: string;
 }
+
+// WP-214: v0.2 admin pages (mirrors crates/api/src/routes/{notifications,pending,auth,accounts,imports,documents,agreements}.rs
+// and crates/core/src/{notifications,pending,documents,agreements}.rs, store/src/{users,imports}.rs)
+
+/** One in-app notification (GET /notifications). `link` is a web path to open. */
+export interface AppNotification {
+  id: Uuid;
+  organization_id: Uuid;
+  user_id: Uuid;
+  kind: string;
+  title: string;
+  body: string;
+  link: string | null;
+  read_at: string | null;
+  created_at: string;
+}
+
+/** GET /notifications/unread-count. */
+export interface UnreadCount {
+  count: number;
+}
+
+/** Lifecycle of a pending agent action (GET /pending-actions?status=). */
+export type PendingStatus = "pending" | "approved" | "rejected" | "failed";
+
+/** An operation an agent requested and a person has yet to decide (GET /pending-actions). */
+export interface PendingAction {
+  id: Uuid;
+  organization_id: Uuid;
+  kind: string;
+  summary: string;
+  payload: unknown;
+  status: PendingStatus;
+  requested_by: Uuid;
+  decided_by: Uuid | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  result: unknown;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A login account (GET /users, POST /users). */
+export interface UserAccount {
+  id: Uuid;
+  organization_id: Uuid;
+  email: string;
+  display_name: string;
+  worker_id: Uuid | null;
+  roles: AccessRole[];
+  active: boolean;
+  created_at: string;
+}
+
+/** POST /users body. `worker_id` may be null. */
+export interface NewUserAccount {
+  email: string;
+  display_name: string;
+  roles: AccessRole[];
+  worker_id: Uuid | null;
+}
+
+/** Response of POST /users/{id}/invite (201). The link itself is only emailed. */
+export interface Invite {
+  user_id: Uuid;
+  email: string;
+  expires_at: string;
+}
+
+/** A column mapping for imports (GET /import-profiles). Built-in profiles have a null id; use `name` for them. */
+export interface ImportProfile {
+  id: Uuid | null;
+  builtin: boolean;
+  name: string;
+  mapping: Record<string, string>;
+  date_format: string;
+}
+
+/** POST /imports/workers body. `profile` is a built-in name or a saved profile id. */
+export interface ImportRequest {
+  profile: string;
+  csv: string;
+  legal_employer_id: Uuid;
+  default_worker_type: WorkerType;
+  dry_run: boolean;
+  hire_started: boolean;
+}
+
+/** One problem with one input field in an import row. */
+export interface ImportFieldProblem {
+  field: string;
+  message: string;
+}
+
+/** Outcome of one data row. */
+export type ImportRowStatus = "created" | "would_create" | "duplicate" | "error";
+
+/** One row of an import report. */
+export interface ImportRowResult {
+  row: number;
+  status: ImportRowStatus;
+  worker_id: Uuid | null;
+  name: string;
+  errors: ImportFieldProblem[];
+}
+
+/** Response of POST /imports/workers (200, also for dry runs). */
+export interface ImportReport {
+  dry_run: boolean;
+  created: number;
+  errors: number;
+  duplicates: number;
+  rows: ImportRowResult[];
+  note: string | null;
+}
+
+/** Document categories (snake_case, crates/core/src/documents.rs). */
+export type DocumentCategory =
+  | "offer_letter"
+  | "contractor_agreement"
+  | "tax_form"
+  | "i9"
+  | "identity"
+  | "certificate_of_insurance"
+  | "business_license"
+  | "policy"
+  | "medical"
+  | "certification"
+  | "other";
+
+/** A stored document's metadata (GET /documents, GET /documents/expiring). Bytes come from /documents/{id}/content. */
+export interface WorkerDocument {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid | null;
+  category: DocumentCategory;
+  title: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  confidential: boolean;
+  /** "YYYY-MM-DD" */
+  expires_on: string | null;
+  signature_id: Uuid | null;
+  uploaded_by: Uuid;
+  archived_at: string | null;
+  created_at: string;
+}
+
+/** POST /documents body. `content_base64` is the file bytes without a data-URL prefix. */
+export interface NewWorkerDocument {
+  worker_id: Uuid | null;
+  category: DocumentCategory;
+  title: string;
+  filename: string;
+  content_type: string;
+  content_base64: string;
+  expires_on: string | null;
+  confidential: boolean;
+}
+
+/** Pay bases for one pay line (crates/core/src/agreements.rs PayBasis). */
+export type PayLineBasis =
+  | "hourly"
+  | "per_event"
+  | "per_shift"
+  | "daily"
+  | "salary"
+  | "project_fee"
+  | "per_unit"
+  | "commission";
+
+/** Which sales the commission rate applies to. */
+export type CommissionBase = "booked" | "collected";
+
+/** One pay line in a request body (POST /workers/{id}/agreements). Money is integer cents. */
+export interface PayLineInput {
+  role_id: Uuid | null;
+  basis: PayLineBasis;
+  amount: Cents;
+  unit_label: string | null;
+  commission_bps: number | null;
+  commission_base: CommissionBase | null;
+  draw: Cents | null;
+  overtime_eligible: boolean;
+  description: string | null;
+}
+
+/** One saved pay line. `position` orders the lines. */
+export interface PayLine {
+  id: Uuid;
+  role_id: Uuid | null;
+  basis: PayLineBasis;
+  amount: Cents;
+  unit_label: string | null;
+  commission_bps: number | null;
+  commission_base: CommissionBase | null;
+  draw: Cents | null;
+  overtime_eligible: boolean;
+  description: string | null;
+  position: number;
+}
+
+/** POST /workers/{id}/agreements body. */
+export interface NewAgreement {
+  /** "YYYY-MM-DD" */
+  effective_date: string;
+  lines: PayLineInput[];
+  notes: string | null;
+}
+
+/** A compensation agreement version (GET /workers/{id}/agreements, GET /workers/{id}/agreements/current). */
+export interface Agreement {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  version: number;
+  /** "YYYY-MM-DD" */
+  effective_date: string;
+  notes: string | null;
+  source_offer_id: Uuid | null;
+  lines: PayLine[];
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A non-blocking pay warning. `line` is the 0-based index into the submitted lines. */
+export type AgreementWarning =
+  | { kind: "below_minimum_wage"; line: number; minimum: Cents }
+  | { kind: "needs_overtime_handling"; line: number }
+  | { kind: "employee_basis_for_contractor"; line: number };
+
+/** Response of POST /workers/{id}/agreements (201). */
+export interface AgreementCreated {
+  agreement: Agreement;
+  warnings: AgreementWarning[];
+}

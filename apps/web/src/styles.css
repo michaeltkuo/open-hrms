@@ -52,3 +52,9 @@ button.link { background: none; color: var(--accent); padding: 0; }
 .checks legend { color: var(--muted); font-size: 0.88rem; padding: 0 4px; }
 .checks .field { flex-direction: row; align-items: center; }
 input:disabled, select:disabled { background: #f3f3f0; color: var(--muted); }
+
+/* WP-214: v0.2 admin pages */
+.unread { font-weight: 700; }
+.banner.notice { background: #eef6ee; border: 1px solid #c5dfc5; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; }
+.banner.warn { background: #fdf8e1; border: 1px solid #ecd98a; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; }
+.banner.warn ul { margin: 6px 0 0; padding-left: 20px; }
