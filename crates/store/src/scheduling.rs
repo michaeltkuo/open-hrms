@@ -1,11 +1,12 @@
 //! Events, shifts and assignments (WP-302). Shape follows the reference slice (`organization.rs`).
 //! Read paths use a pooled connection. Write paths run in one transaction that also writes the audit
 //! entry and, for `shift.published` and `shift.assigned`, the webhook event.
-//! Conflict checks (WP-304) are not called here; WP-304 adds them.
+//! Assignments run the conflict and minor-worker checks (WP-304, `conflicts::check_assignment`) before writing.
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use hrms_core::auth::{Actor, Permission};
+use hrms_core::conflicts::ConflictWarning;
 use hrms_core::custom_fields::{CustomEntity, merge_values, validate_patch, validate_values};
 use hrms_core::ids::new_id;
 use hrms_core::notifications::NewNotification;
@@ -19,6 +20,8 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::audit;
+use crate::conflicts;
+use crate::crypto::Crypto;
 use crate::custom_fields::active_defs_for;
 use crate::db::{Tx, db_err, now};
 use crate::notifications::notify;
@@ -1074,18 +1077,39 @@ pub async fn cancel_shift(store: &Store, actor: &Actor, id: Uuid) -> Result<Shif
 
 // ---------- assignments ----------
 
-/// Assigns a worker to a shift. Fails with `Conflict` when the shift is full. Notifies the worker
-/// when the shift is published. Emits `shift.assigned`.
+/// Result of an assignment: the assignment row plus the `Warn` findings the manager should see.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AssignResult {
+    pub assignment: Assignment,
+    pub warnings: Vec<ConflictWarning>,
+}
+
+/// Assigns a worker to a shift. Fails with `Conflict` when the shift is full, and with `Validation` when
+/// a conflict or minor-worker rule blocks it. Notifies the worker when the shift is published. Emits
+/// `shift.assigned`. Warnings are dropped here; use `assign_with_warnings` to see them.
 pub async fn assign(
     store: &Store,
     actor: &Actor,
     shift_id: Uuid,
     worker_id: Uuid,
 ) -> Result<Assignment> {
+    Ok(assign_with_warnings(store, actor, shift_id, worker_id)
+        .await?
+        .assignment)
+}
+
+/// Like `assign`, and also returns the non-blocking conflict warnings (overtime, rest, school day).
+pub async fn assign_with_warnings(
+    store: &Store,
+    actor: &Actor,
+    shift_id: Uuid,
+    worker_id: Uuid,
+) -> Result<AssignResult> {
     actor.require(Permission::SchedulesWrite)?;
     let mut tx = store.begin().await?;
-    let a = assign_in_tx(
+    let r = assign_in_tx_with_warnings(
         &mut tx,
+        &store.crypto,
         actor,
         shift_id,
         worker_id,
@@ -1093,21 +1117,41 @@ pub async fn assign(
     )
     .await?;
     tx.commit().await.map_err(db_err)?;
-    Ok(a)
+    Ok(r)
 }
 
 /// Writes an assignment with the given status inside the caller's transaction (used by WP-303).
-/// Checks the shift is not cancelled, the worker can be scheduled, the worker is not already assigned,
-/// and (for `assigned` or `offered`) that a slot is open. Writes the audit entry and the `shift.assigned`
-/// event. Notifies the worker only for `assigned` on a published shift.
+/// See `assign_in_tx_with_warnings` for the checks. The warnings are dropped.
 /// The caller has already made the permission or self-service check for `actor`.
 pub async fn assign_in_tx(
     tx: &mut Tx,
+    crypto: &Crypto,
     actor: &Actor,
     shift_id: Uuid,
     worker_id: Uuid,
     status: AssignmentStatus,
 ) -> Result<Assignment> {
+    Ok(
+        assign_in_tx_with_warnings(tx, crypto, actor, shift_id, worker_id, status)
+            .await?
+            .assignment,
+    )
+}
+
+/// Writes an assignment with the given status inside the caller's transaction (used by WP-303).
+/// Checks the shift is not cancelled, the worker can be scheduled, the worker is not already assigned,
+/// and (for `assigned` or `offered`) that a slot is open. For those two statuses it also runs the conflict
+/// and minor-worker checks; a blocking finding fails with `Validation`. Writes the audit entry and the
+/// `shift.assigned` event. Notifies the worker only for `assigned` on a published shift.
+/// The caller has already made the permission or self-service check for `actor`.
+pub async fn assign_in_tx_with_warnings(
+    tx: &mut Tx,
+    crypto: &Crypto,
+    actor: &Actor,
+    shift_id: Uuid,
+    worker_id: Uuid,
+    status: AssignmentStatus,
+) -> Result<AssignResult> {
     let org = actor.organization_id;
     let shift = load_shift(tx, org, shift_id).await?;
     if shift.status == ShiftStatus::Cancelled {
@@ -1123,6 +1167,7 @@ pub async fn assign_in_tx(
             "worker is already assigned to this shift".into(),
         ));
     }
+    let mut warnings = Vec::new();
     if matches!(
         status,
         AssignmentStatus::Assigned | AssignmentStatus::Offered
@@ -1131,6 +1176,7 @@ pub async fn assign_in_tx(
         if open_slots(shift.headcount, taken) == 0 {
             return Err(Error::Conflict("shift is full".into()));
         }
+        warnings = conflicts::check_assignment(tx, crypto, org, shift_id, worker_id).await?;
     }
     let t = now();
     let before = existing.clone();
@@ -1193,7 +1239,10 @@ pub async fn assign_in_tx(
         }),
     )
     .await?;
-    Ok(a)
+    Ok(AssignResult {
+        assignment: a,
+        warnings,
+    })
 }
 
 /// Removes a worker from a shift (status `removed`). Applies to `assigned` and `offered` rows.

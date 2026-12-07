@@ -713,6 +713,7 @@ pub async fn claim(store: &Store, actor: &Actor, shift_id: Uuid) -> Result<Assig
     ensure_fill(&shift, FillMethod::Claim)?;
     let a = assign_in_tx(
         &mut tx,
+        &store.crypto,
         actor,
         shift_id,
         worker_id,
@@ -866,6 +867,7 @@ pub async fn approve_request(store: &Store, actor: &Actor, id: Uuid) -> Result<A
     ensure_open(&shift, now())?;
     let a = assign_in_tx(
         &mut tx,
+        &store.crypto,
         actor,
         req.shift_id,
         req.worker_id,
@@ -1084,7 +1086,15 @@ pub async fn take_drop(store: &Store, actor: &Actor, drop_id: Uuid) -> Result<As
         "drop_release",
     )
     .await?;
-    let a = assign_in_tx(&mut tx, actor, shift.id, taker, AssignmentStatus::Assigned).await?;
+    let a = assign_in_tx(
+        &mut tx,
+        &store.crypto,
+        actor,
+        shift.id,
+        taker,
+        AssignmentStatus::Assigned,
+    )
+    .await?;
     let before = d.clone();
     let t = now();
     d.status = DropStatus::Taken;
@@ -1380,6 +1390,7 @@ pub async fn approve_swap(store: &Store, actor: &Actor, id: Uuid) -> Result<Shif
     .await?;
     assign_in_tx(
         &mut tx,
+        &store.crypto,
         actor,
         theirs.id,
         s.requester_worker_id,
@@ -1388,6 +1399,7 @@ pub async fn approve_swap(store: &Store, actor: &Actor, id: Uuid) -> Result<Shif
     .await?;
     assign_in_tx(
         &mut tx,
+        &store.crypto,
         actor,
         mine.id,
         s.target_worker_id,
@@ -1567,7 +1579,17 @@ pub async fn offer_shift(
     ensure_open(&shift, now())?;
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
-        out.push(assign_in_tx(&mut tx, actor, shift_id, id, AssignmentStatus::Offered).await?);
+        out.push(
+            assign_in_tx(
+                &mut tx,
+                &store.crypto,
+                actor,
+                shift_id,
+                id,
+                AssignmentStatus::Offered,
+            )
+            .await?,
+        );
         notify_worker(
             &mut tx,
             org,
@@ -1601,6 +1623,7 @@ pub async fn accept_offer(store: &Store, actor: &Actor, shift_id: Uuid) -> Resul
     }
     let a = assign_in_tx(
         &mut tx,
+        &store.crypto,
         actor,
         shift_id,
         worker_id,
@@ -2214,6 +2237,7 @@ mod tests {
         let mut tx = f.store.begin().await.unwrap();
         assign_in_tx(
             &mut tx,
+            &f.store.crypto,
             &f.owner,
             shift.id,
             ana.worker_id.unwrap(),
@@ -2284,9 +2308,16 @@ mod tests {
             .await;
         for (shift, w) in [(&x, ana_id), (&y, bo_id)] {
             let mut tx = f.store.begin().await.unwrap();
-            assign_in_tx(&mut tx, &f.owner, shift.id, w, AssignmentStatus::Assigned)
-                .await
-                .unwrap();
+            assign_in_tx(
+                &mut tx,
+                &f.store.crypto,
+                &f.owner,
+                shift.id,
+                w,
+                AssignmentStatus::Assigned,
+            )
+            .await
+            .unwrap();
             tx.commit().await.unwrap();
         }
 
@@ -2338,9 +2369,16 @@ mod tests {
             )
             .await;
         let mut tx = f.store.begin().await.unwrap();
-        assign_in_tx(&mut tx, &f.owner, z.id, bo_id, AssignmentStatus::Assigned)
-            .await
-            .unwrap();
+        assign_in_tx(
+            &mut tx,
+            &f.store.crypto,
+            &f.owner,
+            z.id,
+            bo_id,
+            AssignmentStatus::Assigned,
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         let s2 = propose_swap(
             &f.store,
@@ -2381,9 +2419,16 @@ mod tests {
             )
             .await;
         let mut tx = f.store.begin().await.unwrap();
-        assign_in_tx(&mut tx, &f.owner, x.id, ana_id, AssignmentStatus::Assigned)
-            .await
-            .unwrap();
+        assign_in_tx(
+            &mut tx,
+            &f.store.crypto,
+            &f.owner,
+            x.id,
+            ana_id,
+            AssignmentStatus::Assigned,
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         // Same shift twice.
         assert_eq!(
