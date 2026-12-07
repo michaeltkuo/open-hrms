@@ -95,9 +95,9 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-308](work-packages/WP-308-work-logs.md) | Contractor work logs | — | ✅ |
 | [WP-309](work-packages/WP-309-webhooks.md) | Webhooks: subscriptions + signed delivery | 300 | ✅ |
 | [WP-310](work-packages/WP-310-mcp-v03.md) | MCP tools v0.3 | 301–309 | ⬜ |
-| [WP-311](work-packages/WP-311-schedule.md) | Web: scheduling + shift board | 302–304 | ⬜ |
-| [WP-312](work-packages/WP-312-time.md) | Web: time, timesheets, work logs, pay schedules, webhooks | 301, 305–309 | ⬜ |
-| [WP-313](work-packages/WP-313-portal-v03.md) | Portal: my shifts, board, clock, work logs | 302–308 | ⬜ |
+| [WP-311](work-packages/WP-311-schedule.md) | Web: scheduling + shift board | 302–304 | ✅ |
+| [WP-312](work-packages/WP-312-time.md) | Web: time, timesheets, work logs, pay schedules, webhooks | 301, 305–309 | ✅ |
+| [WP-313](work-packages/WP-313-portal-v03.md) | Portal: my shifts, board, clock, work logs | 302–308 | ✅ |
 
 ### v0.4 Pay & year-end
 

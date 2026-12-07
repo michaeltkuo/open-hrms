@@ -32,6 +32,9 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Webhooks: subscribe a URL to events (shift published, timesheet approved, time off approved, …); deliveries are signed with HMAC-SHA256 and retried with backoff (`/webhooks`, owner only) (WP-309).
 - Time-off requests: request by day or part day, holidays skipped, balance checked, approve or deny, cancel (returns the hours), and a team calendar (WP-402).
 - Pay calculation engine: turns time, shifts, work logs, commissions, units, bonuses, reimbursements, time off and holidays into pay lines with overtime on the regular rate and minimum-wage make-up, and explains each line (WP-403).
+- Web: weekly schedule with events and shifts, publish drafts, event pages to assign workers (showing conflict warnings), offers to contractors, and approval of shift requests and swaps (WP-311).
+- Web: time entries with missed-punch entries, edits and history; timesheets by pay period with bulk approval; contractor work logs to approve; pay schedules and periods; webhooks (owner only) (WP-312).
+- Worker portal on the phone: my shifts and the open shift board (claim, request, take, drop, swap), a clock with breaks, my timesheet to submit, and contractor work logs (WP-313).
 - Web: time-off requests to approve or deny, a team calendar with holidays, time-off settings (types, accrual policies, holidays including the federal list), and balances with adjustments on each worker's page (WP-411).
 - Scheduling checks: assigning a worker refuses double-booking, approved time off and child-labor limits (federal rules for ages 14–15, Florida rules for 16–17, no one under 14), and warns about short rest, projected overtime and school days; the warnings come back with the assignment (WP-304).
 - Pay inputs: commission sales, unit counts (such as images edited), bonuses, reimbursements and adjustments, submitted by staff or workers and approved before payroll (`/pay-inputs`, `/me/pay-inputs`) (WP-405).
