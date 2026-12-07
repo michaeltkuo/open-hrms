@@ -1209,3 +1209,243 @@ async fn pay_and_year_end_tools_against_the_real_api() {
     let summary = tool(&c, "year_end_summary", json!({ "year": 2030 })).await;
     assert_eq!(summary["tax_year"], 2030, "{summary}");
 }
+
+/// WP-510: goals, one-on-ones and feedback notes against the real API. A contractor cannot get
+/// employee-only note kinds, and a check-in outside 0 to 100 is refused.
+#[tokio::test]
+async fn goal_one_on_one_and_feedback_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (_eid, _loc, _role, worker) = base_records(&c).await;
+
+    let goal = tool(
+        &c,
+        "create_goal",
+        json!({ "id": worker, "title": "Shoot 20 weddings", "due": "2027-12-31" }),
+    )
+    .await;
+    let goal_id = goal["id"].as_str().unwrap().to_string();
+    assert_eq!(goal["title"], "Shoot 20 weddings", "{goal}");
+    assert_eq!(goal["status"], "active", "{goal}");
+
+    let check = tool(
+        &c,
+        "add_goal_check_in",
+        json!({ "id": goal_id, "note": "Halfway there", "progress_percent": 50 }),
+    )
+    .await;
+    assert_eq!(check["progress_percent"], 50, "{check}");
+    assert_eq!(
+        tool(&c, "list_goals", json!({ "id": worker }))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let replies = exchange(
+        &c,
+        &[call(
+            2,
+            "add_goal_check_in",
+            json!({ "id": goal_id, "note": "Too much", "progress_percent": 150 }),
+        )],
+    )
+    .await;
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+
+    let meeting = tool(
+        &c,
+        "create_one_on_one",
+        json!({ "id": worker, "held_on": "2026-03-02", "notes": "Discussed the season",
+            "shared": true, "action_items": [{ "text": "Send the contract", "owner": "manager" }],
+            "next_on": "2026-03-30" }),
+    )
+    .await;
+    assert_eq!(meeting["shared"], true, "{meeting}");
+    assert_eq!(meeting["action_items"][0]["owner"], "manager", "{meeting}");
+    assert_eq!(
+        tool(&c, "list_one_on_ones", json!({ "id": worker }))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // The worker is a contractor: contractor_performance is allowed, praise is not.
+    let note = tool(
+        &c,
+        "add_feedback_note",
+        json!({ "id": worker, "kind": "contractor_performance", "visibility": "private",
+            "body": "Delivered on time." }),
+    )
+    .await;
+    assert_eq!(note["kind"], "contractor_performance", "{note}");
+    let replies = exchange(
+        &c,
+        &[call(
+            3,
+            "add_feedback_note",
+            json!({ "id": worker, "kind": "praise", "visibility": "shared", "body": "Great work." }),
+        )],
+    )
+    .await;
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+}
+
+/// WP-510: training items, assignments, standing and expiring certifications.
+#[tokio::test]
+async fn training_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (_eid, _loc, role, worker) = base_records(&c).await;
+
+    // Standing covers the items the worker's current roles require, so pay the worker for the role.
+    tool(
+        &c,
+        "create_agreement",
+        json!({ "worker_id": worker, "effective_date": "2026-01-05",
+            "lines": [{ "role_id": role, "basis": "hourly", "amount": 2500 }] }),
+    )
+    .await;
+    let item = raw(
+        &c,
+        reqwest::Method::POST,
+        "/training-items",
+        Some(
+            json!({ "name": "First aid", "kind": "certification", "valid_for_days": 365,
+            "required_for_role_ids": [role] }),
+        ),
+    )
+    .await;
+    let item_id = item["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        tool(&c, "list_training_items", json!({})).await[0]["name"],
+        "First aid"
+    );
+
+    let assignment = tool(
+        &c,
+        "assign_training",
+        json!({ "worker_id": worker, "item_id": item_id, "due_on": "2027-06-30" }),
+    )
+    .await;
+    assert_eq!(assignment["status"], "open", "{assignment}");
+
+    let standing = tool(&c, "training_standing", json!({ "id": worker })).await;
+    assert_eq!(standing[0]["standing"], "missing", "{standing}");
+
+    // A completion from 2020 with a one-year validity has long expired.
+    raw(
+        &c,
+        reqwest::Method::POST,
+        &format!("/workers/{worker}/training-records"),
+        Some(json!({ "item_id": item_id, "completed_on": "2020-01-01" })),
+    )
+    .await;
+    let standing = tool(&c, "training_standing", json!({ "id": worker })).await;
+    assert_eq!(standing[0]["standing"], "expired", "{standing}");
+
+    let expiring = tool(&c, "expiring_certifications", json!({ "within_days": 30 })).await;
+    assert_eq!(expiring.as_array().unwrap().len(), 1, "{expiring}");
+    let expiring = tool(&c, "expiring_certifications", json!({})).await;
+    assert_eq!(expiring.as_array().unwrap().len(), 1, "{expiring}");
+}
+
+/// WP-510: starting, reading and listing offboardings. One open offboarding per worker.
+#[tokio::test]
+async fn offboarding_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (_eid, _loc, _role, worker) = base_records(&c).await;
+
+    assert!(
+        tool(&c, "list_open_offboarding", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let started = tool(
+        &c,
+        "start_offboarding",
+        json!({ "id": worker, "separation": "voluntary", "reason": "Moving abroad",
+            "last_day": "2027-05-31", "notice_date": "2027-05-01", "rehire_eligible": true }),
+    )
+    .await;
+    assert_eq!(started["status"], "open", "{started}");
+    assert!(
+        !started["tasks"].as_array().unwrap().is_empty(),
+        "{started}"
+    );
+
+    let detail = tool(&c, "get_offboarding", json!({ "id": worker })).await;
+    assert_eq!(detail.as_array().unwrap().len(), 1, "{detail}");
+    assert_eq!(
+        tool(&c, "list_open_offboarding", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // A second open offboarding for the same worker is a conflict.
+    let replies = exchange(
+        &c,
+        &[call(
+            4,
+            "start_offboarding",
+            json!({ "id": worker, "separation": "other", "reason": "Again",
+                "last_day": "2027-06-30" }),
+        )],
+    )
+    .await;
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+}
+
+/// WP-510: reports return JSON tables; unknown names and missing ranges are tool errors.
+#[tokio::test]
+async fn report_compliance_and_terms_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (_eid, _loc, _role, _worker) = base_records(&c).await;
+
+    let table = tool(
+        &c,
+        "run_report",
+        json!({ "name": "headcount", "from": "2026-01-01", "to": "2026-12-31" }),
+    )
+    .await;
+    assert!(table["columns"].is_array(), "{table}");
+    assert!(table["rows"].is_array(), "{table}");
+
+    let replies = exchange(
+        &c,
+        &[call(
+            5,
+            "run_report",
+            json!({ "name": "no-such-report", "from": "2026-01-01", "to": "2026-12-31" }),
+        )],
+    )
+    .await;
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+
+    let replies = exchange(&c, &[call(6, "run_report", json!({ "name": "hours" }))]).await;
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+
+    let compliance = tool(&c, "compliance_items", json!({})).await;
+    assert!(compliance["items"].is_array(), "{compliance}");
+
+    let terms = tool(&c, "list_terms", json!({})).await;
+    assert!(
+        terms
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["key"] == "event"),
+        "{terms}"
+    );
+}
