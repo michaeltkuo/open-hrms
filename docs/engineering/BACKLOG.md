@@ -99,7 +99,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-311](work-packages/WP-311-schedule.md) | Web: scheduling + shift board | 302–304 | ✅ |
 | [WP-312](work-packages/WP-312-time.md) | Web: time, timesheets, work logs, pay schedules, webhooks | 301, 305–309 | ✅ |
 | [WP-313](work-packages/WP-313-portal-v03.md) | Portal: my shifts, board, clock, work logs | 302–308 | ✅ |
-| [WP-314](work-packages/WP-314-portal-api-gaps.md) | API gaps for the portal and admin pages: names on my shifts, my roles, offers, drops, swap candidates, goal check-ins | 302–313 | ⬜ |
+| [WP-314](work-packages/WP-314-portal-api-gaps.md) | API gaps for the portal and admin pages: names on my shifts, my roles, offers, drops, swap candidates, goal check-ins | 302–313 | ✅ |
 
 ### v0.4 Pay & year-end
 
