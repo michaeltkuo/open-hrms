@@ -1080,6 +1080,7 @@ pub async fn cancel_shift(store: &Store, actor: &Actor, id: Uuid) -> Result<Shif
 /// Result of an assignment: the assignment row plus the `Warn` findings the manager should see.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct AssignResult {
+    #[serde(flatten)]
     pub assignment: Assignment,
     pub warnings: Vec<ConflictWarning>,
 }

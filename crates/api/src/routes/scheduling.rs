@@ -154,9 +154,9 @@ async fn assign(
     Auth(a): Auth,
     Path(id): Path<Uuid>,
     Json(body): Json<WorkerBody>,
-) -> Out<Assignment> {
+) -> Out<store::AssignResult> {
     Ok(axum::Json(
-        store::assign(&s.store, &a, id, body.worker_id).await?,
+        store::assign_with_warnings(&s.store, &a, id, body.worker_id).await?,
     ))
 }
 async fn unassign(

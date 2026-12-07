@@ -72,6 +72,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 - Employees may edit only custom fields marked employee-editable (F16): add with the v0.2 portal or v0.5 permissions.
 - Investigator role has no access until HR cases (v0.5).
 - Job roles' pay basis lacks `per_unit` and `commission` (agreements have them), so the events-studio starter kit's Editor role uses project_fee. Add both bases to roles (found by WP-508).
+- HR cases: investigators can't upload evidence themselves (needs DocumentsWrite + ConfidentialAccess); goal check-ins have no read route; offboarding can't be cancelled; approved future time off isn't reversed at offboarding.
 - Time-off denial and timesheet approval don't notify the worker; self-approval of one's own timesheet isn't blocked (WP-306, WP-402).
 - Manager scoping to their own reports (PLT-2, v0.5).
 
@@ -87,7 +88,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-301](work-packages/WP-301-pay-periods.md) | Pay schedules + periods | — | ✅ |
 | [WP-302](work-packages/WP-302-scheduling.md) | Events, shifts, assignments | — | ✅ |
 | [WP-303](work-packages/WP-303-shift-board.md) | Shift board: claim, request, drop, swap, contractor gig offers | 302 | ✅ |
-| [WP-304](work-packages/WP-304-conflicts.md) | Conflict + minor-worker checks | 302 | ⬜ |
+| [WP-304](work-packages/WP-304-conflicts.md) | Conflict + minor-worker checks | 302 | ✅ |
 | [WP-305](work-packages/WP-305-time-entries.md) | Time clock + entries | — | ✅ |
 | [WP-306](work-packages/WP-306-timesheets.md) | Timesheets per pay period | 301, 305 | ✅ |
 | [WP-307](work-packages/WP-307-overtime.md) | Overtime + regular-rate engine (pure) | — | ✅ |
@@ -106,9 +107,9 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-402](work-packages/WP-402-time-off-requests.md) | Time-off requests + approvals | 401 | ✅ |
 | [WP-403](work-packages/WP-403-pay-calc.md) | Pay calculation engine (pure) | 307 | ✅ |
 | [WP-404](work-packages/WP-404-pay-runs.md) | Pay runs: build, review, lock, retro | 301, 306, 308, 403, 405 | ⬜ |
-| [WP-405](work-packages/WP-405-pay-inputs.md) | Pay inputs: commission sales, units, extras | — | ⬜ |
+| [WP-405](work-packages/WP-405-pay-inputs.md) | Pay inputs: commission sales, units, extras | — | ✅ |
 | [WP-406](work-packages/WP-406-exports.md) | Export profiles + pay-entry worksheet | 404 | ⬜ |
-| [WP-407](work-packages/WP-407-contractor-payments.md) | Contractor payments | — | ⬜ |
+| [WP-407](work-packages/WP-407-contractor-payments.md) | Contractor payments | — | ✅ |
 | [WP-408](work-packages/WP-408-year-end.md) | Year-end center + 1099-NEC export | 404, 407 | ⬜ |
 | [WP-409](work-packages/WP-409-mcp-v04.md) | MCP tools v0.4 | 401–408 | ⬜ |
 | [WP-411](work-packages/WP-411-time-off.md) | Web: time off | 401, 402 | ⬜ |
@@ -119,11 +120,11 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 
 | WP | Title | Depends on | Status |
 |---|---|---|---|
-| [WP-501](work-packages/WP-501-feedback.md) | Feedback, 1:1s, goals | — | ⬜ |
+| [WP-501](work-packages/WP-501-feedback.md) | Feedback, 1:1s, goals | — | ✅ |
 | [WP-502](work-packages/WP-502-corrective.md) | Corrective actions / PIPs | — | ⬜ |
-| [WP-503](work-packages/WP-503-cases.md) | HR cases | — | ⬜ |
-| [WP-504](work-packages/WP-504-training.md) | Training + certifications | — | ⬜ |
-| [WP-505](work-packages/WP-505-offboarding.md) | Offboarding | — | ⬜ |
+| [WP-503](work-packages/WP-503-cases.md) | HR cases | — | ✅ |
+| [WP-504](work-packages/WP-504-training.md) | Training + certifications | — | ✅ |
+| [WP-505](work-packages/WP-505-offboarding.md) | Offboarding | — | ✅ |
 | [WP-506](work-packages/WP-506-reports.md) | Reports + audit export | 404 | ⬜ |
 | [WP-507](work-packages/WP-507-compliance.md) | Compliance dashboard | 211, 504 | ⬜ |
 | [WP-508](work-packages/WP-508-terminology.md) | Terminology + starter kits | — | ✅ |
