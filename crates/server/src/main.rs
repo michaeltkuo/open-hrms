@@ -125,9 +125,13 @@ async fn deliver_webhooks_forever(store: Store) {
     }
 }
 
-/// Applies approved, future-dated personnel actions once at startup and then hourly.
-/// v0.1 uses the UTC date; per-location time zones come with multi-state rules.
-async fn apply_due_actions_forever(store: Store) {
+/// Runs the periodic jobs once at startup and then hourly, for every organization: applies
+/// approved future-dated personnel actions, expires offers, sends onboarding and training
+/// reminders, grants annual time off, expires time off above carryover for the past year, and
+/// sends the compliance digest. Each job logs its own error and the others still run; every job is
+/// idempotent per day or year, so running hourly is safe.
+/// Uses the UTC date; per-location time zones come with multi-state rules.
+async fn hourly_jobs_forever(store: Store) {
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
     loop {
         tick.tick().await;
@@ -143,17 +147,67 @@ async fn apply_due_actions_forever(store: Store) {
             }
         };
         for org in orgs {
-            match hrms_store::personnel_actions::apply_due_actions(&store, org, today).await {
-                Ok(r) => {
-                    if !r.applied.is_empty() {
-                        tracing::info!("applied {} personnel action(s)", r.applied.len());
-                    }
-                    for (id, err) in r.failed {
-                        tracing::warn!("personnel action {id} could not be applied: {err}");
-                    }
-                }
-                Err(e) => tracing::error!("applying personnel actions: {e}"),
+            run_hourly_jobs(&store, org, today).await;
+        }
+    }
+}
+
+/// One pass of the hourly jobs for one organization. Returns how many jobs failed.
+async fn run_hourly_jobs(store: &Store, org: uuid::Uuid, today: chrono::NaiveDate) -> usize {
+    use chrono::Datelike;
+    let mut failed = 0;
+    match hrms_store::personnel_actions::apply_due_actions(store, org, today).await {
+        Ok(r) => {
+            if !r.applied.is_empty() {
+                tracing::info!("applied {} personnel action(s)", r.applied.len());
             }
+            for (id, err) in r.failed {
+                tracing::warn!("personnel action {id} could not be applied: {err}");
+            }
+        }
+        Err(e) => {
+            tracing::error!("applying personnel actions: {e}");
+            failed += 1;
+        }
+    }
+    failed += log_job(
+        "expiring offers",
+        hrms_store::offers::expire_offers(store, org, today).await,
+    );
+    failed += log_job(
+        "onboarding reminders",
+        hrms_store::onboarding::send_overdue_reminders(store, org, today).await,
+    );
+    failed += log_job(
+        "annual time-off grants",
+        hrms_store::time_off::run_annual_grants(store, org, today).await,
+    );
+    failed += log_job(
+        "time-off year end",
+        hrms_store::time_off::run_year_end(store, org, today.year() - 1).await,
+    );
+    failed += log_job(
+        "training expiry reminders",
+        hrms_store::training::send_expiry_reminders(store, org, today).await,
+    );
+    failed += log_job(
+        "compliance digest",
+        hrms_store::compliance::send_digest(store, org, today).await,
+    );
+    failed
+}
+
+/// Logs a job's outcome; returns 1 if it failed, else 0.
+fn log_job(name: &str, result: hrms_core::Result<usize>) -> usize {
+    match result {
+        Ok(0) => 0,
+        Ok(n) => {
+            tracing::info!("{name}: {n}");
+            0
+        }
+        Err(e) => {
+            tracing::error!("{name}: {e}");
+            1
         }
     }
 }
@@ -203,7 +257,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Serve { port, lan, web_dir } => {
             let store = open_store(&cli.data_dir).await?;
-            tokio::spawn(apply_due_actions_forever(store.clone()));
+            tokio::spawn(hourly_jobs_forever(store.clone()));
             tokio::spawn(deliver_mail_forever(store.clone()));
             tokio::spawn(deliver_webhooks_forever(store.clone()));
             let mut app = hrms_api::router(hrms_api::AppState { store });
@@ -226,4 +280,37 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Mcp { token, api_url } => hrms_mcp::run_stdio(api_url, token).await?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn hourly_jobs_run_cleanly_on_a_new_organization() {
+        let store = Store::memory().await.unwrap();
+        let owner = hrms_store::users::init_organization(
+            &store,
+            "Test Org",
+            hrms_store::users::NewUser {
+                email: "owner@test.dev".into(),
+                display_name: "Owner".into(),
+                password: None,
+                roles: vec![],
+                worker_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+        // Twice: every job must be safe to repeat within the same day.
+        assert_eq!(
+            run_hourly_jobs(&store, owner.organization_id, today).await,
+            0
+        );
+        assert_eq!(
+            run_hourly_jobs(&store, owner.organization_id, today).await,
+            0
+        );
+    }
 }
