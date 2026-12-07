@@ -53,13 +53,17 @@ Calls that the API refuses come back as tool errors with the reason.
 | Offers and templates (v0.2) | `list_templates`, `list_offers`, `get_offer`, `create_offer`, `update_offer`, `send_offer` |
 | Onboarding and policies (v0.2) | `list_onboarding`, `get_onboarding`, `add_onboarding_task`, `list_policies`, `create_policy`, `list_documents` (metadata only) |
 | Pending actions and personnel (v0.2) | `list_pending_actions`, `request_personnel_action`, `list_personnel_actions`, `approve_personnel_action` |
+| Time off (v0.4) | `list_time_off_types`, `list_holidays`, `get_time_off_balances`, `list_time_off_requests`, `create_time_off_request`, `approve_time_off_request`, `deny_time_off_request` (a note is required), `time_off_calendar` |
+| Pay (v0.4) | `list_pay_schedules`, `list_pay_runs`, `get_pay_run`, `create_pay_run`, `build_pay_run`, `list_pay_inputs`, `create_pay_input`, `list_contractor_payments`, `record_contractor_payment` |
+| Year-end (v0.4) | `year_end_summary` |
 
 An agent's `send_offer` and `approve_personnel_action` do not take effect at once. The
 API queues them as a pending action (status `pending`) for a person to approve, and the
 tool returns that pending action.
 
-Not exposed: clocking in or out for someone else, voiding time entries, webhooks, worker
+Not exposed: clocking in or out for someone else, voiding time entries, locking or exporting
+pay runs, the 1099-NEC CSV (it contains TINs), voiding contractor payments, webhooks, worker
 imports, document content, users, tokens, invites, and approving pending actions.
-`list_pay_periods` needs a pay schedule id, and no tool lists pay schedules yet.
+`list_pay_periods` takes a pay schedule id from `list_pay_schedules`.
 
 Logs go to stderr. Stdout carries only protocol messages.

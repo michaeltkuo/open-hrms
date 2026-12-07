@@ -980,3 +980,232 @@ async fn import_tool_is_always_a_dry_run() {
     let workers = tool(&c, "list_workers", json!({})).await;
     assert_eq!(workers.as_array().map(Vec::len), Some(0), "{workers}");
 }
+
+/// WP-409: time off (types, holidays, balances, requests, calendar) against the real API.
+#[tokio::test]
+async fn time_off_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (eid, _loc, _role, worker) = base_records(&c).await;
+
+    let vacation = raw(
+        &c,
+        reqwest::Method::POST,
+        "/time-off/types",
+        Some(json!({ "name": "Vacation", "code": "VAC" })),
+    )
+    .await;
+    let type_id = vacation["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        tool(&c, "list_time_off_types", json!({})).await[0]["name"],
+        "Vacation"
+    );
+
+    raw(
+        &c,
+        reqwest::Method::POST,
+        "/holidays",
+        Some(json!({ "legal_employer_id": eid, "date": "2030-07-04", "name": "Independence Day" })),
+    )
+    .await;
+    let holidays = tool(&c, "list_holidays", json!({ "year": 2030 })).await;
+    assert_eq!(holidays.as_array().unwrap().len(), 1, "{holidays}");
+
+    // Grant 24 hours: enough for both requests below (960 + 480 minutes).
+    raw(
+        &c,
+        reqwest::Method::POST,
+        &format!("/workers/{worker}/time-off/adjust"),
+        Some(json!({ "type_id": type_id, "minutes": 1440, "note": "Opening balance" })),
+    )
+    .await;
+    let balances = tool(
+        &c,
+        "get_time_off_balances",
+        json!({ "id": worker, "on": "2030-12-31" }),
+    )
+    .await;
+    assert!(balances.is_array(), "{balances}");
+    assert!(balances.to_string().contains("1440"), "{balances}");
+
+    let first = tool(
+        &c,
+        "create_time_off_request",
+        json!({ "worker_id": worker, "type_id": type_id,
+            "days": [{ "date": "2030-03-04", "minutes": 480 }, { "date": "2030-03-05", "minutes": 480 }],
+            "note": "Family trip" }),
+    )
+    .await;
+    let first_id = first["id"].as_str().unwrap().to_string();
+    assert_eq!(first["status"], "pending", "{first}");
+
+    let second = tool(
+        &c,
+        "create_time_off_request",
+        json!({ "worker_id": worker, "type_id": type_id,
+            "days": [{ "date": "2030-04-01", "minutes": 480 }] }),
+    )
+    .await;
+    let second_id = second["id"].as_str().unwrap().to_string();
+
+    let pending = tool(
+        &c,
+        "list_time_off_requests",
+        json!({ "status": "pending", "worker_id": worker }),
+    )
+    .await;
+    assert_eq!(pending.as_array().unwrap().len(), 2, "{pending}");
+
+    let denied = tool(
+        &c,
+        "deny_time_off_request",
+        json!({ "id": second_id, "note": "Coverage is short that week" }),
+    )
+    .await;
+    assert_eq!(denied["status"], "denied", "{denied}");
+
+    // Denial without a note is refused by the API as a tool error.
+    let replies = exchange(
+        &c,
+        &[call(3, "deny_time_off_request", json!({ "id": first_id }))],
+    )
+    .await;
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+
+    let approved = tool(
+        &c,
+        "approve_time_off_request",
+        json!({ "id": first_id, "note": "Enjoy" }),
+    )
+    .await;
+    assert_eq!(approved["status"], "approved", "{approved}");
+
+    let calendar = tool(
+        &c,
+        "time_off_calendar",
+        json!({ "from": "2030-03-01", "to": "2030-03-31" }),
+    )
+    .await;
+    assert_eq!(calendar.as_array().unwrap().len(), 1, "{calendar}");
+}
+
+/// WP-409: pay schedules, pay runs, pay inputs, contractor payments and the year-end summary.
+#[tokio::test]
+async fn pay_and_year_end_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (eid, _loc, _role, worker) = base_records(&c).await;
+
+    let schedule = raw(
+        &c,
+        reqwest::Method::POST,
+        "/pay-schedules",
+        Some(
+            json!({ "legal_employer_id": eid, "name": "Biweekly", "frequency": "weekly",
+            "anchor_start": "2026-01-05", "pay_day_offset_days": 5 }),
+        ),
+    )
+    .await;
+    let schedule_id = schedule["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        tool(&c, "list_pay_schedules", json!({})).await[0]["id"],
+        schedule_id
+    );
+    raw(
+        &c,
+        reqwest::Method::POST,
+        &format!("/pay-schedules/{schedule_id}/periods"),
+        Some(json!({ "through": "2030-12-31" })),
+    )
+    .await;
+    let periods = tool(
+        &c,
+        "list_pay_periods",
+        json!({ "schedule_id": schedule_id, "from": "2029-12-01", "to": "2030-11-30" }),
+    )
+    .await;
+    let period_id = periods[0]["id"].as_str().unwrap().to_string();
+
+    let run = tool(
+        &c,
+        "create_pay_run",
+        json!({ "pay_period_id": period_id, "notes": "First run" }),
+    )
+    .await;
+    let run_id = run["id"].as_str().unwrap().to_string();
+    assert_eq!(run["status"], "draft", "{run}");
+    assert_eq!(
+        tool(
+            &c,
+            "list_pay_runs",
+            json!({ "pay_period_id": period_id, "status": "draft" })
+        )
+        .await
+        .as_array()
+        .unwrap()
+        .len(),
+        1
+    );
+    let built = tool(&c, "build_pay_run", json!({ "id": run_id })).await;
+    assert!(built["workers"].is_array(), "{built}");
+    let fetched = tool(&c, "get_pay_run", json!({ "id": run_id })).await;
+    assert_eq!(fetched["id"], run_id, "{fetched}");
+
+    let bonus = tool(
+        &c,
+        "create_pay_input",
+        json!({ "worker_id": worker, "date": "2030-01-10",
+            "kind": { "type": "bonus", "discretionary": false },
+            "amount": 5000, "note": "Referral bonus" }),
+    )
+    .await;
+    assert_eq!(bonus["status"], "submitted", "{bonus}");
+    assert_eq!(
+        tool(
+            &c,
+            "list_pay_inputs",
+            json!({ "worker_id": worker, "status": "submitted" })
+        )
+        .await
+        .as_array()
+        .unwrap()
+        .len(),
+        1
+    );
+    // A commission sale must not carry an amount: refused as a tool error.
+    let replies = exchange(
+        &c,
+        &[call(
+            4,
+            "create_pay_input",
+            json!({ "worker_id": worker, "date": "2030-01-10", "amount": 100,
+                "kind": { "type": "commission_sale", "basis": "booked", "revenue": 50000, "reference": "INV-1" } }),
+        )],
+    )
+    .await;
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+
+    let payment = tool(
+        &c,
+        "record_contractor_payment",
+        json!({ "worker_id": worker, "legal_employer_id": eid, "paid_on": "2026-01-15",
+            "amount": 25000, "method": "ach", "reference": "ACH-1001", "reportable_1099": true }),
+    )
+    .await;
+    assert_eq!(payment["amount"], 25000, "{payment}");
+    assert_eq!(
+        tool(
+            &c,
+            "list_contractor_payments",
+            json!({ "worker_id": worker, "from": "2026-01-01", "to": "2026-12-31" })
+        )
+        .await
+        .as_array()
+        .unwrap()
+        .len(),
+        1
+    );
+
+    let summary = tool(&c, "year_end_summary", json!({ "year": 2030 })).await;
+    assert_eq!(summary["tax_year"], 2030, "{summary}");
+}

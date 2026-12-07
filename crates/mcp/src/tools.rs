@@ -120,6 +120,17 @@ const ACTION_STATUS: &[&str] = &[
     "failed",
 ];
 const ASSIGNEE: &[&str] = &["worker", "employer"];
+const TIME_OFF_STATUS: &[&str] = &["pending", "approved", "denied", "cancelled"];
+const PAY_RUN_STATUS: &[&str] = &["draft", "review", "locked", "exported"];
+const INPUT_STATUS: &[&str] = &["submitted", "approved", "rejected", "included"];
+const INPUT_KIND: &[&str] = &[
+    "commission_sale",
+    "units",
+    "bonus",
+    "reimbursement",
+    "adjustment",
+];
+const PAYMENT_METHOD: &[&str] = &["ach", "check", "card", "cash", "other"];
 
 /// Every tool, in the order `tools/list` returns them.
 pub fn tools() -> Vec<ToolDef> {
@@ -1007,6 +1018,258 @@ pub fn tools() -> Vec<ToolDef> {
             },
             call: Route::Post("/personnel-actions/{id}/approve"),
         },
+        ToolDef {
+            name: "list_time_off_types",
+            description: "List time-off types, such as vacation or sick leave. Each has an id for requests and balances.",
+            schema: || object(json!({}), &[]),
+            call: Route::Get("/time-off/types"),
+        },
+        ToolDef {
+            name: "list_holidays",
+            description: "List company holidays. Filter by year and, optionally, by legal employer.",
+            schema: || {
+                object(
+                    json!({
+                        "year": integer("Year, for example 2026."),
+                        "legal_employer_id": uuid("Only holidays of this legal employer."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/holidays"),
+        },
+        ToolDef {
+            name: "get_time_off_balances",
+            description: "Get a worker's time-off balance for each type, as of a date (default today).",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the worker."),
+                        "on": date("Date to check, YYYY-MM-DD. Defaults to today."),
+                    }),
+                    &["id"],
+                )
+            },
+            call: Route::Get("/workers/{id}/time-off/balances"),
+        },
+        ToolDef {
+            name: "list_time_off_requests",
+            description: "List time-off requests. Filter by status, for example pending to see requests waiting for a decision, or by worker.",
+            schema: || {
+                object(
+                    json!({
+                        "status": choice(TIME_OFF_STATUS, "Only requests with this status."),
+                        "worker_id": uuid("Only requests of this worker."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/time-off/requests"),
+        },
+        ToolDef {
+            name: "create_time_off_request",
+            description: "Request time off for a worker. days lists each day with the minutes off that day, dates in ascending order with no repeats. The request waits for approval.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Id of the worker taking the time off."),
+                        "type_id": uuid("Id of the time-off type."),
+                        "days": {
+                            "type": "array",
+                            "description": "One entry per day off, 1 to 60 days.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "date": date("The day off, YYYY-MM-DD."),
+                                    "minutes": integer("Minutes off that day, 1 to 1440."),
+                                },
+                                "required": ["date", "minutes"],
+                            },
+                        },
+                        "note": text("Note for the approver. Optional."),
+                    }),
+                    &["worker_id", "type_id", "days"],
+                )
+            },
+            call: Route::Post("/time-off/requests"),
+        },
+        ToolDef {
+            name: "approve_time_off_request",
+            description: "Approve a pending time-off request by id. It is then recorded in the worker's balance. Approving when the balance is short is refused unless allow_negative is true, which only an owner may set.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the time-off request."),
+                        "allow_negative": boolean("Owners only: approve even when the balance is short. Defaults to false."),
+                        "note": text("Optional note for the record."),
+                    }),
+                    &["id"],
+                )
+            },
+            call: Route::Post("/time-off/requests/{id}/approve"),
+        },
+        ToolDef {
+            name: "deny_time_off_request",
+            description: "Deny a pending time-off request by id. A note is required so the worker learns why.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the time-off request."),
+                        "note": text("Why the request is denied."),
+                    }),
+                    &["id", "note"],
+                )
+            },
+            call: Route::Post("/time-off/requests/{id}/deny"),
+        },
+        ToolDef {
+            name: "time_off_calendar",
+            description: "List time-off requests that overlap a date range, to see who is away. Filter by work location with location_id.",
+            schema: || {
+                object(
+                    json!({
+                        "from": date("Start of the range, YYYY-MM-DD, inclusive."),
+                        "to": date("End of the range, YYYY-MM-DD, inclusive."),
+                        "location_id": uuid("Only requests for this work location."),
+                    }),
+                    &["from", "to"],
+                )
+            },
+            call: Route::Get("/time-off/calendar"),
+        },
+        ToolDef {
+            name: "list_pay_schedules",
+            description: "List pay schedules. Use an id from here with list_pay_periods.",
+            schema: || object(json!({}), &[]),
+            call: Route::Get("/pay-schedules"),
+        },
+        ToolDef {
+            name: "list_pay_runs",
+            description: "List pay runs. Filter by pay period or status, for example draft.",
+            schema: || {
+                object(
+                    json!({
+                        "pay_period_id": uuid("Only pay runs for this pay period."),
+                        "status": choice(PAY_RUN_STATUS, "Only pay runs with this status."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/pay-runs"),
+        },
+        ToolDef {
+            name: "get_pay_run",
+            description: "Get one pay run by id, with every worker's totals: gross pay, worked minutes and warnings.",
+            schema: || object(json!({ "id": uuid("Id of the pay run.") }), &["id"]),
+            call: Route::Get("/pay-runs/{id}"),
+        },
+        ToolDef {
+            name: "create_pay_run",
+            description: "Create a pay run for one pay period. The legal employer comes from the period's pay schedule. Build it with build_pay_run.",
+            schema: || {
+                object(
+                    json!({
+                        "pay_period_id": uuid("Id of the pay period to pay."),
+                        "notes": text("Free-form notes. Optional."),
+                    }),
+                    &["pay_period_id"],
+                )
+            },
+            call: Route::Post("/pay-runs"),
+        },
+        ToolDef {
+            name: "build_pay_run",
+            description: "Build a pay run's totals from approved timesheets, work logs and pay inputs. Returns the run with every worker's totals.",
+            schema: || object(json!({ "id": uuid("Id of the pay run.") }), &["id"]),
+            call: Route::Post("/pay-runs/{id}/build"),
+        },
+        ToolDef {
+            name: "list_pay_inputs",
+            description: "List pay inputs: bonuses, commission sales, units, reimbursements and adjustments. Filter by worker, date range (inclusive) or status, for example submitted to see inputs waiting for approval.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Only inputs of this worker."),
+                        "from": date("Start date, YYYY-MM-DD, inclusive."),
+                        "to": date("End date, YYYY-MM-DD, inclusive."),
+                        "status": choice(INPUT_STATUS, "Only inputs with this status."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/pay-inputs"),
+        },
+        ToolDef {
+            name: "create_pay_input",
+            description: "Record a pay input for a worker: a bonus, commission sale, units, reimbursement or adjustment. Its kind sets which other fields apply. Amounts are in cents.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Id of the worker the input is for."),
+                        "date": date("Date the input applies to, YYYY-MM-DD."),
+                        "kind": input_kind(),
+                        "amount": integer("Amount in cents, for example 5000 for $50.00. Required for bonus, reimbursement and adjustment; must be omitted for commission_sale and units."),
+                        "note": text("Free-form note. Required for an adjustment and a discretionary bonus."),
+                    }),
+                    &["worker_id", "date", "kind"],
+                )
+            },
+            call: Route::Post("/pay-inputs"),
+        },
+        ToolDef {
+            name: "list_contractor_payments",
+            description: "List payments made to contractors. Dates are inclusive and compare against the paid date. Filter by worker.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Only payments to this worker."),
+                        "from": date("First paid date, YYYY-MM-DD, inclusive."),
+                        "to": date("Last paid date, YYYY-MM-DD, inclusive."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/contractor-payments"),
+        },
+        ToolDef {
+            name: "record_contractor_payment",
+            description: "Record a payment made to a contractor, with the work logs and events it covers. Amount is in cents. Card payments are never counted for 1099-NEC; other methods count unless reportable_1099 is false.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Id of the contractor paid."),
+                        "legal_employer_id": uuid("Id of the legal employer that paid."),
+                        "paid_on": date("Date the money moved, YYYY-MM-DD."),
+                        "amount": integer("Amount in cents, for example 25000 for $250.00."),
+                        "method": choice(PAYMENT_METHOD, "How the money moved."),
+                        "reference": text("Check number, transfer id or similar. Optional."),
+                        "memo": text("Free-form memo. Optional."),
+                        "work_log_ids": uuid_list("Ids of the work logs this payment covers. Optional."),
+                        "event_ids": uuid_list("Ids of the events this payment covers. Optional."),
+                        "reportable_1099": boolean("Whether the payment counts toward 1099-NEC. Defaults to true."),
+                    }),
+                    &[
+                        "worker_id",
+                        "legal_employer_id",
+                        "paid_on",
+                        "amount",
+                        "method",
+                    ],
+                )
+            },
+            call: Route::Post("/contractor-payments"),
+        },
+        ToolDef {
+            name: "year_end_summary",
+            description: "Summarize a tax year: counts of tax forms by kind and status, and totals by worker.",
+            schema: || {
+                object(
+                    json!({ "year": integer("Tax year, for example 2026.") }),
+                    &["year"],
+                )
+            },
+            call: Route::Get("/year-end/{year}/summary"),
+        },
     ]
 }
 
@@ -1124,6 +1387,26 @@ fn employment_change() -> Value {
             "start_date": date("New start date, YYYY-MM-DD, or null to clear it."),
             "end_date": date("New end date, YYYY-MM-DD, or null to clear it."),
         },
+    })
+}
+
+/// A pay input's kind. `type` picks the kind; the other fields apply only to that kind.
+fn input_kind() -> Value {
+    json!({
+        "type": "object",
+        "description": "What the input records. type picks the kind; the other fields apply only to that kind. commission_sale: basis, revenue, reference. units: role_id, quantity, unit_label. bonus: discretionary. reimbursement: category. adjustment: no extra fields.",
+        "properties": {
+            "type": choice(INPUT_KIND, "Which kind of input this is."),
+            "basis": choice(COMMISSION_BASE, "commission_sale only: booked or collected."),
+            "revenue": integer("commission_sale only: revenue in cents."),
+            "reference": text("commission_sale only: invoice or booking id."),
+            "role_id": uuid("units only: job role the units pay under. Optional."),
+            "quantity": integer("units only: number of units counted."),
+            "unit_label": text("units only: the unit counted, for example class."),
+            "discretionary": boolean("bonus only: true for a discretionary bonus."),
+            "category": text("reimbursement only: mileage, travel, per_diem or other."),
+        },
+        "required": ["type"],
     })
 }
 
