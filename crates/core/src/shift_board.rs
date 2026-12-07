@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::Result;
 use crate::agreements::PayLine;
-use crate::scheduling::{FillMethod, Shift};
+use crate::scheduling::{FillMethod, MyShift, Shift};
 use crate::validate::Validator;
 
 /// A shift that starts sooner than this many minutes from now cannot be dropped.
@@ -169,11 +169,44 @@ pub struct ShiftSwap {
 pub struct BoardItem {
     #[serde(flatten)]
     pub shift: Shift,
+    pub role_name: String,
+    pub location_name: String,
+    /// IANA time zone of the shift's location.
+    pub location_time_zone: String,
+    /// Null when the shift has no event.
+    pub event_name: Option<String>,
     pub action: BoardAction,
     /// Slots open for this worker to take. For a dropped shift, the dropper's slot counts as open.
     pub open_slots: i32,
     /// Set for dropped shifts (`action` is `take`): the drop to take.
     pub drop_id: Option<Uuid>,
+}
+
+/// One entry on `GET /me/offers`: a published, future shift the worker has been offered (contractor gig),
+/// plus the assignment to accept or decline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MyOffer {
+    #[serde(flatten)]
+    pub shift: MyShift,
+    pub assignment_id: Uuid,
+}
+
+/// One entry on `GET /me/swap-candidates`: a shift another worker holds that the caller could swap with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SwapCandidate {
+    #[serde(flatten)]
+    pub shift: MyShift,
+    /// The worker holding the shift.
+    pub worker_id: Uuid,
+    /// Preferred name if set, otherwise the legal first name. Nothing else about the worker.
+    pub worker_first_name: String,
+}
+
+/// Query for `GET /shift-drops`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShiftDropFilter {
+    pub status: Option<DropStatus>,
 }
 
 /// Body of `POST /shift-swaps`.

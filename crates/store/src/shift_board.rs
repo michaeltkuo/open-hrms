@@ -5,12 +5,12 @@
 //! opens: the in-memory test store has a single connection, so no pool read may happen inside a transaction.
 //! Slot checks and the assignment write go through `scheduling::assign_in_tx`, which does no permission check,
 //! so each public function here makes its own check first.
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use hrms_core::auth::{Actor, Permission};
 use hrms_core::ids::new_id;
 use hrms_core::notifications::NewNotification;
 use hrms_core::scheduling::{
-    Assignment, AssignmentStatus, FillMethod, Shift, ShiftStatus, open_slots,
+    Assignment, AssignmentStatus, FillMethod, MyShift, Shift, ShiftStatus, open_slots,
 };
 use hrms_core::shift_board::*;
 use hrms_core::time::local_date;
@@ -25,7 +25,7 @@ use crate::agreements::current_agreement;
 use crate::audit;
 use crate::db::{Tx, db_err, now};
 use crate::notifications::{notify, notify_permission_holders};
-use crate::scheduling::{assign_in_tx, load_shift};
+use crate::scheduling::{ShiftNames, assign_in_tx, load_shift, shift_names};
 use crate::webhooks::emit;
 
 const SHIFT_REQUEST: &str = "shift_request";
@@ -615,7 +615,7 @@ pub async fn my_board(store: &Store, actor: &Actor) -> Result<Vec<BoardItem>> {
     };
     let org = actor.organization_id;
     let t = now();
-    let (open_ids, drops): (Vec<(Uuid,)>, Vec<(Uuid, Uuid)>) = {
+    let (open_ids, drops, names): (Vec<(Uuid,)>, Vec<(Uuid, Uuid)>, ShiftNames) = {
         let mut conn = store.pool.acquire().await.map_err(db_err)?;
         let open_ids: Vec<(Uuid,)> = sqlx::query_as(
             "SELECT id FROM shifts WHERE organization_id = ? AND status = 'published' AND starts_at > ?
@@ -647,7 +647,8 @@ pub async fn my_board(store: &Store, actor: &Actor) -> Result<Vec<BoardItem>> {
         .fetch_all(&mut *conn)
         .await
         .map_err(db_err)?;
-        (open_ids, drops)
+        let names = shift_names(&mut conn, org).await?;
+        (open_ids, drops, names)
     };
 
     let mut items = Vec::new();
@@ -664,12 +665,7 @@ pub async fn my_board(store: &Store, actor: &Actor) -> Result<Vec<BoardItem>> {
         if open == 0 || !is_qualified(store, actor, worker_id, &shift).await? {
             continue;
         }
-        items.push(BoardItem {
-            shift,
-            action,
-            open_slots: open,
-            drop_id: None,
-        });
+        items.push(board_item(names.decorate(shift), action, open, None));
     }
     for (drop_id, shift_id) in drops {
         let drop = fetch_drop(store, org, drop_id).await?;
@@ -683,15 +679,197 @@ pub async fn my_board(store: &Store, actor: &Actor) -> Result<Vec<BoardItem>> {
         if open == 0 || !is_qualified(store, actor, worker_id, &shift).await? {
             continue;
         }
-        items.push(BoardItem {
-            shift,
-            action: BoardAction::Take,
-            open_slots: open,
-            drop_id: Some(drop.id),
-        });
+        items.push(board_item(
+            names.decorate(shift),
+            BoardAction::Take,
+            open,
+            Some(drop.id),
+        ));
     }
     items.sort_by_key(|a| (a.shift.starts_at, a.shift.id));
     Ok(items)
+}
+
+/// Builds a board entry from a shift with its names.
+fn board_item(
+    shift: MyShift,
+    action: BoardAction,
+    open_slots: i32,
+    drop_id: Option<Uuid>,
+) -> BoardItem {
+    BoardItem {
+        shift: shift.shift,
+        role_name: shift.role_name,
+        location_name: shift.location_name,
+        location_time_zone: shift.location_time_zone,
+        event_name: shift.event_name,
+        action,
+        open_slots,
+        drop_id,
+    }
+}
+
+// ---------- self-service lists ----------
+
+/// The signed-in worker's `offered` assignments on published, future shifts (contractor gig offers), oldest
+/// shift first. Accept or decline with the offer routes. A user with no linked worker sees none.
+pub async fn my_offers(store: &Store, actor: &Actor) -> Result<Vec<MyOffer>> {
+    let Some(worker_id) = actor.worker_id else {
+        return Ok(Vec::new());
+    };
+    let org = actor.organization_id;
+    let t = now();
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT a.id, a.shift_id FROM shift_assignments a JOIN shifts s ON s.id = a.shift_id
+         WHERE a.organization_id = ? AND a.worker_id = ? AND a.status = 'offered'
+         AND s.status = 'published' AND s.starts_at > ?
+         ORDER BY s.starts_at, s.id",
+    )
+    .bind(org)
+    .bind(worker_id)
+    .bind(t)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    let names = shift_names(&mut conn, org).await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (assignment_id, shift_id) in rows {
+        let shift = load_shift(&mut conn, org, shift_id).await?;
+        out.push(MyOffer {
+            shift: names.decorate(shift),
+            assignment_id,
+        });
+    }
+    Ok(out)
+}
+
+/// The signed-in worker's own `open` drops, so they can cancel them. A user with no linked worker sees none.
+pub async fn my_drops(store: &Store, actor: &Actor) -> Result<Vec<ShiftDrop>> {
+    let Some(worker_id) = actor.worker_id else {
+        return Ok(Vec::new());
+    };
+    let org = actor.organization_id;
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    sqlx::query_as::<_, DropRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {DROP_COLS} FROM shift_drops
+         WHERE organization_id = ? AND worker_id = ? AND status = 'open'
+         ORDER BY created_at, id"
+    )))
+    .bind(org)
+    .bind(worker_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?
+    .into_iter()
+    .map(ShiftDrop::try_from)
+    .collect()
+}
+
+/// Drops in the organization, newest first, optionally filtered by status. Needs `SchedulesRead`.
+pub async fn list_drops(
+    store: &Store,
+    actor: &Actor,
+    f: &ShiftDropFilter,
+) -> Result<Vec<ShiftDrop>> {
+    actor.require(Permission::SchedulesRead)?;
+    let status = f.status.map(DropStatus::as_str);
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    sqlx::query_as::<_, DropRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {DROP_COLS} FROM shift_drops
+         WHERE organization_id = ? AND (? IS NULL OR status = ?)
+         ORDER BY created_at DESC, id DESC"
+    )))
+    .bind(actor.organization_id)
+    .bind(status)
+    .bind(status)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?
+    .into_iter()
+    .map(ShiftDrop::try_from)
+    .collect()
+}
+
+/// Shifts the signed-in worker could swap with: published shifts with the same role as `my_shift_id`, starting
+/// within the next 30 days, held by exactly one other worker. `my_shift_id` must be a shift the caller is
+/// assigned to, else 404. The only worker detail returned is the holder's id and first name.
+pub async fn swap_candidates(
+    store: &Store,
+    actor: &Actor,
+    my_shift_id: Uuid,
+) -> Result<Vec<SwapCandidate>> {
+    let Some(worker_id) = actor.worker_id else {
+        return Err(Error::NotFound("shift"));
+    };
+    let org = actor.organization_id;
+    let t = now();
+    let horizon = t + Duration::days(30);
+    let mut conn = store.pool.acquire().await.map_err(db_err)?;
+    let mine = load_shift(&mut conn, org, my_shift_id).await?;
+    let held: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM shift_assignments
+         WHERE organization_id = ? AND shift_id = ? AND worker_id = ? AND status = 'assigned'",
+    )
+    .bind(org)
+    .bind(my_shift_id)
+    .bind(worker_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    if held.is_none() {
+        return Err(Error::NotFound("shift"));
+    }
+    let ids: Vec<(Uuid,)> = sqlx::query_as(
+        "SELECT s.id FROM shifts s
+         WHERE s.organization_id = ? AND s.status = 'published' AND s.role_id = ?
+         AND s.id != ? AND s.starts_at > ? AND s.starts_at <= ?
+         AND (SELECT COUNT(*) FROM shift_assignments a
+              WHERE a.organization_id = s.organization_id AND a.shift_id = s.id AND a.status = 'assigned') = 1
+         AND EXISTS (SELECT 1 FROM shift_assignments a
+                     WHERE a.organization_id = s.organization_id AND a.shift_id = s.id
+                     AND a.status = 'assigned' AND a.worker_id != ?)
+         ORDER BY s.starts_at, s.id",
+    )
+    .bind(org)
+    .bind(mine.role_id)
+    .bind(my_shift_id)
+    .bind(t)
+    .bind(horizon)
+    .bind(worker_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    let names = shift_names(&mut conn, org).await?;
+    let mut out = Vec::with_capacity(ids.len());
+    for (shift_id,) in ids {
+        let shift = load_shift(&mut conn, org, shift_id).await?;
+        let (holder,): (Uuid,) = sqlx::query_as(
+            "SELECT worker_id FROM shift_assignments
+             WHERE organization_id = ? AND shift_id = ? AND status = 'assigned'",
+        )
+        .bind(org)
+        .bind(shift_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db_err)?;
+        let (legal_first, preferred): (String, Option<String>) = sqlx::query_as(
+            "SELECT legal_first_name, preferred_name FROM workers WHERE organization_id = ? AND id = ?",
+        )
+        .bind(org)
+        .bind(holder)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db_err)?;
+        out.push(SwapCandidate {
+            shift: names.decorate(shift),
+            worker_id: holder,
+            worker_first_name: preferred
+                .filter(|p| !p.trim().is_empty())
+                .unwrap_or(legal_first),
+        });
+    }
+    Ok(out)
 }
 
 // ---------- claim ----------
@@ -2645,6 +2823,169 @@ mod tests {
             ),
             ["worker_ids"]
         );
+    }
+
+    #[tokio::test]
+    async fn board_items_carry_role_location_and_event_names() {
+        let f = fixture().await;
+        let (_, ana) = f
+            .worker("Ana", WorkerType::Employee, "active", vec![hourly(None)])
+            .await;
+        let shift = f.published(FillMethod::Claim, 1, f.server).await;
+
+        let board = my_board(&f.store, &ana).await.unwrap();
+        let item = board
+            .iter()
+            .find(|i| i.shift.id == shift.id)
+            .expect("shift on board");
+        assert_eq!(item.role_name, "Server");
+        assert_eq!(item.location_name, "HQ");
+        assert_eq!(item.location_time_zone, "America/New_York");
+        assert_eq!(item.event_name, None);
+    }
+
+    #[tokio::test]
+    async fn my_offers_lists_offered_future_shifts_for_the_contractor() {
+        let f = fixture().await;
+        let (c1, c1_actor) = f
+            .worker("Cal", WorkerType::Contractor, "active", vec![hourly(None)])
+            .await;
+        let (_, other) = f
+            .worker("Dee", WorkerType::Contractor, "active", vec![hourly(None)])
+            .await;
+        let manager = actor_with(&f.store, &f.owner, &[AccessRole::Manager]).await;
+        let shift = f.published(FillMethod::Assign, 1, f.server).await;
+
+        assert!(my_offers(&f.store, &c1_actor).await.unwrap().is_empty());
+        let offered = offer_shift(
+            &f.store,
+            &manager,
+            shift.id,
+            OfferInput {
+                worker_ids: vec![c1],
+            },
+        )
+        .await
+        .unwrap();
+        let mine = my_offers(&f.store, &c1_actor).await.unwrap();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0].shift.shift.id, shift.id);
+        assert_eq!(mine[0].shift.role_name, "Server");
+        assert_eq!(mine[0].assignment_id, offered[0].id);
+        // Another contractor holds no offer; an account with no worker sees none.
+        assert!(my_offers(&f.store, &other).await.unwrap().is_empty());
+        assert!(my_offers(&f.store, &f.owner).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn my_drops_lists_only_own_open_drops() {
+        let f = fixture().await;
+        let (_, ana) = f
+            .worker("Ana", WorkerType::Employee, "active", vec![hourly(None)])
+            .await;
+        let (_, bo) = f
+            .worker("Bo", WorkerType::Employee, "active", vec![hourly(None)])
+            .await;
+        let soon = now() + Duration::days(2);
+        let shift = f.shift_at(soon, FillMethod::Claim, 1, f.server).await;
+        claim(&f.store, &ana, shift.id).await.unwrap();
+        let d = drop_shift(&f.store, &ana, shift.id).await.unwrap();
+
+        let mine = my_drops(&f.store, &ana).await.unwrap();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0].id, d.id);
+        assert!(my_drops(&f.store, &bo).await.unwrap().is_empty());
+
+        // Once cancelled the drop is no longer open, so it drops off the list.
+        cancel_drop(&f.store, &ana, d.id).await.unwrap();
+        assert!(my_drops(&f.store, &ana).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_drops_is_open_newest_first_and_needs_schedules_read() {
+        let f = fixture().await;
+        let (_, ana) = f
+            .worker("Ana", WorkerType::Employee, "active", vec![hourly(None)])
+            .await;
+        let (_, bo) = f
+            .worker("Bo", WorkerType::Employee, "active", vec![hourly(None)])
+            .await;
+        let manager = actor_with(&f.store, &f.owner, &[AccessRole::Manager]).await;
+        let soon = now() + Duration::days(2);
+        let s1 = f.shift_at(soon, FillMethod::Claim, 1, f.server).await;
+        let s2 = f.shift_at(soon, FillMethod::Claim, 1, f.bartender).await;
+        claim(&f.store, &ana, s1.id).await.unwrap();
+        claim(&f.store, &bo, s2.id).await.unwrap();
+        let first = drop_shift(&f.store, &ana, s1.id).await.unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = drop_shift(&f.store, &bo, s2.id).await.unwrap();
+
+        let open = list_drops(
+            &f.store,
+            &manager,
+            &ShiftDropFilter {
+                status: Some(DropStatus::Open),
+            },
+        )
+        .await
+        .unwrap();
+        let ids: Vec<Uuid> = open.iter().map(|d| d.id).collect();
+        assert_eq!(ids, [second.id, first.id]);
+
+        let taken = list_drops(
+            &f.store,
+            &manager,
+            &ShiftDropFilter {
+                status: Some(DropStatus::Taken),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(taken.is_empty());
+        // Workers do not hold SchedulesRead.
+        assert!(matches!(
+            list_drops(&f.store, &ana, &ShiftDropFilter::default()).await,
+            Err(Error::Forbidden(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn swap_candidates_are_same_role_single_holder_and_own_shift_only() {
+        let f = fixture().await;
+        let (ana_id, ana) = f
+            .worker("Ana", WorkerType::Employee, "active", vec![hourly(None)])
+            .await;
+        let (bo_id, bo) = f
+            .worker("Bo", WorkerType::Employee, "active", vec![hourly(None)])
+            .await;
+        let (_, cal) = f
+            .worker("Cal", WorkerType::Employee, "active", vec![hourly(None)])
+            .await;
+        let soon = now() + Duration::days(2);
+        let mine = f.shift_at(soon, FillMethod::Claim, 1, f.server).await;
+        let theirs = f.shift_at(soon, FillMethod::Claim, 1, f.server).await;
+        // Different role: not a candidate.
+        let other_role = f.shift_at(soon, FillMethod::Claim, 1, f.bartender).await;
+        claim(&f.store, &ana, mine.id).await.unwrap();
+        claim(&f.store, &bo, theirs.id).await.unwrap();
+        claim(&f.store, &cal, other_role.id).await.unwrap();
+
+        let found = swap_candidates(&f.store, &ana, mine.id).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].shift.shift.id, theirs.id);
+        assert_eq!(found[0].worker_id, bo_id);
+        assert_eq!(found[0].worker_first_name, "Bo");
+        assert_ne!(found[0].worker_id, ana_id);
+
+        // A shift the caller does not hold is not found, even if it exists.
+        assert!(matches!(
+            swap_candidates(&f.store, &ana, theirs.id).await,
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
+            swap_candidates(&f.store, &f.owner, mine.id).await,
+            Err(Error::NotFound(_))
+        ));
     }
 
     /// Rows for one worker on one shift with status `assigned`.

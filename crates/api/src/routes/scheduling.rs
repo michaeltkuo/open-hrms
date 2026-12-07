@@ -31,6 +31,7 @@ pub fn routes() -> Router<AppState> {
         .route("/shifts/{id}/assign", post(assign))
         .route("/shifts/{id}/unassign", post(unassign))
         .route("/me/shifts", get(my_shifts))
+        .route("/me/roles", get(my_roles))
 }
 
 /// Query string for `GET /events` and `GET /me/shifts`.
@@ -173,11 +174,15 @@ async fn my_shifts(
     State(s): State<AppState>,
     Auth(a): Auth,
     q: Result<Query<DateRange>, QueryRejection>,
-) -> Out<Vec<Shift>> {
+) -> Out<Vec<MyShift>> {
     let r = query(q)?;
     Ok(axum::Json(
         store::my_shifts(&s.store, &a, r.from, r.to).await?,
     ))
+}
+
+async fn my_roles(State(s): State<AppState>, Auth(a): Auth) -> Out<Vec<JobRoleRef>> {
+    Ok(axum::Json(store::my_roles(&s.store, &a).await?))
 }
 
 #[cfg(test)]
