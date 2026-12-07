@@ -461,6 +461,20 @@ fn escape_like(s: &str) -> String {
 pub async fn create_worker(store: &Store, actor: &Actor, input: NewWorker) -> Result<Worker> {
     actor.require(Permission::WorkersWrite)?;
     validate_new_worker(&input)?;
+    validate_custom_fields(store, actor.organization_id, &input.custom_fields).await?;
+    let mut tx = store.begin().await?;
+    let w = create_worker_in_tx(&mut tx, actor, input).await?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(w)
+}
+
+/// Same as `create_worker`, inside the caller's transaction (offers, WP-210). Checks the same
+/// rules and writes the same audit entry. Custom field values are NOT validated here (that reads
+/// the pool, which an open transaction would deadlock on): validate them before opening the
+/// transaction, or pass none.
+pub async fn create_worker_in_tx(tx: &mut Tx, actor: &Actor, input: NewWorker) -> Result<Worker> {
+    actor.require(Permission::WorkersWrite)?;
+    validate_new_worker(&input)?;
     let t = now();
     let w = Worker {
         id: new_id(),
@@ -488,10 +502,8 @@ pub async fn create_worker(store: &Store, actor: &Actor, input: NewWorker) -> Re
         created_at: t,
         updated_at: t,
     };
-    validate_custom_fields(store, actor.organization_id, &w.custom_fields).await?;
-    let mut tx = store.begin().await?;
     check_refs(
-        &mut tx,
+        tx,
         actor.organization_id,
         None,
         w.legal_employer_id,
@@ -500,18 +512,8 @@ pub async fn create_worker(store: &Store, actor: &Actor, input: NewWorker) -> Re
         w.manager_id,
     )
     .await?;
-    insert_worker(&mut tx, &w).await?;
-    audit::record(
-        &mut tx,
-        actor,
-        "create",
-        WORKER,
-        w.id,
-        None::<&()>,
-        Some(&w),
-    )
-    .await?;
-    tx.commit().await.map_err(db_err)?;
+    insert_worker(tx, &w).await?;
+    audit::record(tx, actor, "create", WORKER, w.id, None::<&()>, Some(&w)).await?;
     Ok(w)
 }
 
