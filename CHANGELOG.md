@@ -10,6 +10,9 @@ Each entry names the work package (WP) that delivered it; specs are in
 
 ## [Unreleased]
 
+### Security
+- Upgraded the JSON parser (`serde_json` 1.0.154 to 1.0.157) to fix RUSTSEC-2026-0649 and RUSTSEC-2026-0650, which affect parsing of untrusted JSON; the dependency audit in CI passes again.
+
 ## [0.5.0] - 2026-12-07
 
 _People management & agents. Versions 0.1.1 to 0.5.0 were built together and ship in this one release; their sections below record what each milestone added._
