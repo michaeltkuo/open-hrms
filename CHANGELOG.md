@@ -33,6 +33,7 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Time-off requests: request by day or part day, holidays skipped, balance checked, approve or deny, cancel (returns the hours), and a team calendar (WP-402).
 - Pay calculation engine: turns time, shifts, work logs, commissions, units, bonuses, reimbursements, time off and holidays into pay lines with overtime on the regular rate and minimum-wage make-up, and explains each line (WP-403).
 - Scheduling: events (a wedding, a shoot) with shifts by role and location, draft and publish, assign workers, and "my shifts" for each worker (`/events`, `/shifts`, `/me/shifts`) (WP-302).
+- Shift board: workers claim or request open shifts they're qualified for, drop shifts (up to 2 hours before), propose swaps for manager approval, and contractors accept or decline gig offers (`/me/board`, `/shift-requests`, `/shift-swaps`) (WP-303).
 - Time clock: clock in and out, paid and unpaid breaks, missed-punch entries and edits that need a reason and keep their history, and flags for missed punches, long shifts and early or late clock-ins against the schedule (`/me/clock`, `/time-entries`) (WP-305).
 - Contractor work logs: contractors log work (hours or a quantity such as images edited) for approval before payment (`/work-logs`) (WP-308).
 - Time off: types (PTO, sick, unpaid), policies with accrual per hour worked, per pay period or as an annual grant, caps and carryover, a balance ledger with adjustments, and holidays including the US federal list (`/time-off/...`, `/holidays`) (WP-401).

@@ -84,7 +84,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | WP-300 | Scaffold: design, permissions, stubs, time helpers, webhook emit | — | ✅ |
 | [WP-301](work-packages/WP-301-pay-periods.md) | Pay schedules + periods | — | ✅ |
 | [WP-302](work-packages/WP-302-scheduling.md) | Events, shifts, assignments | — | ✅ |
-| [WP-303](work-packages/WP-303-shift-board.md) | Shift board: claim, request, drop, swap, contractor gig offers | 302 | ⬜ |
+| [WP-303](work-packages/WP-303-shift-board.md) | Shift board: claim, request, drop, swap, contractor gig offers | 302 | ✅ |
 | [WP-304](work-packages/WP-304-conflicts.md) | Conflict + minor-worker checks | 302 | ⬜ |
 | [WP-305](work-packages/WP-305-time-entries.md) | Time clock + entries | — | ✅ |
 | [WP-306](work-packages/WP-306-timesheets.md) | Timesheets per pay period | 301, 305 | ✅ |
