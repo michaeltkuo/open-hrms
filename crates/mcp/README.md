@@ -56,6 +56,11 @@ Calls that the API refuses come back as tool errors with the reason.
 | Time off (v0.4) | `list_time_off_types`, `list_holidays`, `get_time_off_balances`, `list_time_off_requests`, `create_time_off_request`, `approve_time_off_request`, `deny_time_off_request` (a note is required), `time_off_calendar` |
 | Pay (v0.4) | `list_pay_schedules`, `list_pay_runs`, `get_pay_run`, `create_pay_run`, `build_pay_run`, `list_pay_inputs`, `create_pay_input`, `list_contractor_payments`, `record_contractor_payment` |
 | Year-end (v0.4) | `year_end_summary` |
+| Feedback and goals (v0.5) | `list_goals`, `create_goal`, `add_goal_check_in`, `list_one_on_ones`, `create_one_on_one`, `add_feedback_note` (contractor notes use `contractor_performance`; `hr_only` notes are invisible to agents) |
+| Training (v0.5) | `list_training_items`, `assign_training`, `training_standing`, `expiring_certifications` |
+| Offboarding (v0.5) | `start_offboarding` (a reason is required), `get_offboarding`, `list_open_offboarding` |
+| Reports and compliance (v0.5) | `run_report` (JSON table; `name` is one of hours, labor-cost, overtime, ytd-earnings, onboarding, headcount), `compliance_items` (JSON only) |
+| Terminology (v0.5) | `list_terms` |
 
 An agent's `send_offer` and `approve_personnel_action` do not take effect at once. The
 API queues them as a pending action (status `pending`) for a person to approve, and the
@@ -65,5 +70,17 @@ Not exposed: clocking in or out for someone else, voiding time entries, locking 
 pay runs, the 1099-NEC CSV (it contains TINs), voiding contractor payments, webhooks, worker
 imports, document content, users, tokens, invites, and approving pending actions.
 `list_pay_periods` takes a pay schedule id from `list_pay_schedules`.
+
+Also not exposed in v0.5:
+- HR cases and the audit export. The API refuses agent actors for both by design, so no tool
+  is offered for them.
+- Corrective actions. The v0.5 spec adds no tools for them.
+- Reading feedback notes and goal check-ins. Agents never see `hr_only` notes, so no tool
+  reads notes back.
+- Recording training completions, verifying them, and document uploads.
+- Offboarding task completion and waiving, and the self-service `/me/*` views.
+
+`list_open_offboarding` always asks for open offboardings (`status=open`). `run_report` returns
+JSON only; use the API for CSV.
 
 Logs go to stderr. Stdout carries only protocol messages.

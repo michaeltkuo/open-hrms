@@ -28,6 +28,7 @@ impl ToolDef {
     pub fn forced_args(&self) -> Vec<(&'static str, Value)> {
         match self.name {
             "import_workers_dry_run" => vec![("dry_run", Value::Bool(true))],
+            "list_open_offboarding" => vec![("status", Value::String("open".into()))],
             _ => Vec::new(),
         }
     }
@@ -131,6 +132,30 @@ const INPUT_KIND: &[&str] = &[
     "adjustment",
 ];
 const PAYMENT_METHOD: &[&str] = &["ach", "check", "card", "cash", "other"];
+const NOTE_KIND: &[&str] = &[
+    "praise",
+    "coaching",
+    "observation",
+    "contractor_performance",
+];
+const NOTE_VISIBILITY: &[&str] = &["private", "shared", "hr_only"];
+const SEPARATION: &[&str] = &[
+    "voluntary",
+    "involuntary",
+    "end_of_contract",
+    "retirement",
+    "death",
+    "other",
+];
+const REPORT_NAME: &[&str] = &[
+    "hours",
+    "labor-cost",
+    "overtime",
+    "ytd-earnings",
+    "onboarding",
+    "headcount",
+];
+const REPORT_GROUP_BY: &[&str] = &["worker", "role", "location", "event", "period"];
 
 /// Every tool, in the order `tools/list` returns them.
 pub fn tools() -> Vec<ToolDef> {
@@ -1269,6 +1294,197 @@ pub fn tools() -> Vec<ToolDef> {
                 )
             },
             call: Route::Get("/year-end/{year}/summary"),
+        },
+        ToolDef {
+            name: "list_goals",
+            description: "List a worker's goals, with their status and due dates.",
+            schema: || object(json!({ "id": uuid("Id of the worker.") }), &["id"]),
+            call: Route::Get("/workers/{id}/goals"),
+        },
+        ToolDef {
+            name: "create_goal",
+            description: "Set a goal for a worker. It starts active. Returns the new goal.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the worker the goal is for."),
+                        "title": text("Goal title."),
+                        "description": text("Optional description of the goal."),
+                        "due": date("Optional due date, YYYY-MM-DD."),
+                    }),
+                    &["id", "title"],
+                )
+            },
+            call: Route::Post("/workers/{id}/goals"),
+        },
+        ToolDef {
+            name: "add_goal_check_in",
+            description: "Record a progress update on a goal. progress_percent is 0 to 100.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the goal."),
+                        "note": text("What progress was made."),
+                        "progress_percent": integer("Progress toward the goal, 0 to 100."),
+                    }),
+                    &["id", "note", "progress_percent"],
+                )
+            },
+            call: Route::Post("/goals/{id}/check-ins"),
+        },
+        ToolDef {
+            name: "list_one_on_ones",
+            description: "List a worker's one-on-one meetings, with notes and action items.",
+            schema: || object(json!({ "id": uuid("Id of the worker.") }), &["id"]),
+            call: Route::Get("/workers/{id}/one-on-ones"),
+        },
+        ToolDef {
+            name: "create_one_on_one",
+            description: "Record a one-on-one meeting with a worker: notes, action items and the next meeting date.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the worker the meeting was with."),
+                        "held_on": date("Date the meeting was held, YYYY-MM-DD."),
+                        "notes": text("Meeting notes."),
+                        "shared": boolean("Whether the worker can see the meeting. Defaults to false."),
+                        "action_items": {
+                            "type": "array",
+                            "description": "Items agreed in the meeting.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "text": text("What must be done."),
+                                    "owner": choice(&["worker", "manager"], "Who does it."),
+                                    "due": date("Due date, YYYY-MM-DD. Optional."),
+                                    "done": boolean("Whether it is done. Defaults to false."),
+                                },
+                                "required": ["text", "owner"],
+                            },
+                        },
+                        "next_on": date("Date of the next meeting, YYYY-MM-DD. Optional."),
+                    }),
+                    &["id", "held_on"],
+                )
+            },
+            call: Route::Post("/workers/{id}/one-on-ones"),
+        },
+        ToolDef {
+            name: "add_feedback_note",
+            description: "Write a feedback note about a worker. kind praise, coaching or observation applies to employees; contractor_performance applies to contractors. visibility private is seen by the author's management chain and HR; shared is also seen by the worker; hr_only is for HR and owners, and agents cannot read it back.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the worker the note is about."),
+                        "kind": choice(NOTE_KIND, "What kind of note this is."),
+                        "visibility": choice(NOTE_VISIBILITY, "Who can see the note."),
+                        "body": text("The note text."),
+                        "shift_id": uuid("Id of the shift the note is about. Optional."),
+                        "event_id": uuid("Id of the event the note is about. Optional."),
+                    }),
+                    &["id", "kind", "visibility", "body"],
+                )
+            },
+            call: Route::Post("/workers/{id}/feedback"),
+        },
+        ToolDef {
+            name: "list_training_items",
+            description: "List training items and certifications the organization tracks, with their validity periods and the roles that require them.",
+            schema: || object(json!({}), &[]),
+            call: Route::Get("/training-items"),
+        },
+        ToolDef {
+            name: "assign_training",
+            description: "Ask a worker to complete a training item by a due date. Returns the assignment.",
+            schema: || {
+                object(
+                    json!({
+                        "worker_id": uuid("Id of the worker to assign the training to."),
+                        "item_id": uuid("Id of the training item."),
+                        "due_on": date("Date the training is due, YYYY-MM-DD."),
+                    }),
+                    &["worker_id", "item_id", "due_on"],
+                )
+            },
+            call: Route::Post("/training-assignments"),
+        },
+        ToolDef {
+            name: "training_standing",
+            description: "Get a worker's standing on each required training item: current, expiring soon, expired or missing.",
+            schema: || object(json!({ "id": uuid("Id of the worker.") }), &["id"]),
+            call: Route::Get("/workers/{id}/training-standing"),
+        },
+        ToolDef {
+            name: "expiring_certifications",
+            description: "List completed training and certifications that have expired or expire within a number of days. Defaults to 30 days.",
+            schema: || {
+                object(
+                    json!({
+                        "within_days": integer("Look-ahead window in days. Defaults to 30."),
+                    }),
+                    &[],
+                )
+            },
+            call: Route::Get("/training/expiring"),
+        },
+        ToolDef {
+            name: "start_offboarding",
+            description: "Start a worker's offboarding: a checklist of exit tasks, due from the last day. reason is required. Only one open offboarding per worker is allowed.",
+            schema: || {
+                object(
+                    json!({
+                        "id": uuid("Id of the worker leaving."),
+                        "separation": choice(SEPARATION, "Why the worker is leaving."),
+                        "reason": text("Why the worker is leaving, up to 2000 characters."),
+                        "notice_date": date("Date notice was given, YYYY-MM-DD. Optional."),
+                        "last_day": date("The worker's last day, YYYY-MM-DD."),
+                        "rehire_eligible": boolean("Whether the worker may be rehired. Optional."),
+                        "personnel_action_id": uuid("Id of an existing termination action to link. Optional."),
+                    }),
+                    &["id", "separation", "reason", "last_day"],
+                )
+            },
+            call: Route::Post("/workers/{id}/offboarding"),
+        },
+        ToolDef {
+            name: "get_offboarding",
+            description: "Get a worker's offboarding records, with their tasks and status.",
+            schema: || object(json!({ "id": uuid("Id of the worker.") }), &["id"]),
+            call: Route::Get("/workers/{id}/offboarding"),
+        },
+        ToolDef {
+            name: "list_open_offboarding",
+            description: "List offboardings that are still open, with their tasks.",
+            schema: || object(json!({}), &[]),
+            call: Route::Get("/offboarding"),
+        },
+        ToolDef {
+            name: "run_report",
+            description: "Run a report and return its table as JSON: columns and rows. hours and labor-cost use from and to (inclusive); group_by applies to hours. Reports: hours, labor-cost, overtime, ytd-earnings, onboarding, headcount.",
+            schema: || {
+                object(
+                    json!({
+                        "name": choice(REPORT_NAME, "Which report to run."),
+                        "from": date("Start of the range, YYYY-MM-DD, inclusive."),
+                        "to": date("End of the range, YYYY-MM-DD, inclusive."),
+                        "group_by": choice(REPORT_GROUP_BY, "How hours are grouped. Defaults to worker."),
+                    }),
+                    &["name"],
+                )
+            },
+            call: Route::Get("/reports/{name}"),
+        },
+        ToolDef {
+            name: "compliance_items",
+            description: "List the compliance items as of today, JSON only: open I-9 sections, new-hire reports, E-Verify cases, expiring work authorizations, expiring certifications and documents, unacknowledged policies and open offboarding tasks. Each has a severity, worker and due date.",
+            schema: || object(json!({}), &[]),
+            call: Route::Get("/compliance"),
+        },
+        ToolDef {
+            name: "list_terms",
+            description: "List the UI terms the organization uses for records (for example worker, event, shift, job_role), with the singular and plural names and whether each is customized.",
+            schema: || object(json!({}), &[]),
+            call: Route::Get("/terms"),
         },
     ]
 }
