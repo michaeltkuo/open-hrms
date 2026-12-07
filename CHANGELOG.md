@@ -33,6 +33,8 @@ Each entry names the work package (WP) that delivered it; specs are in
 - Time-off requests: request by day or part day, holidays skipped, balance checked, approve or deny, cancel (returns the hours), and a team calendar (WP-402).
 - Pay calculation engine: turns time, shifts, work logs, commissions, units, bonuses, reimbursements, time off and holidays into pay lines with overtime on the regular rate and minimum-wage make-up, and explains each line (WP-403).
 - Web: notifications, users with invites, pending agent actions to approve or reject, CSV import with a check before importing, documents (upload, download, archive, expiring soon), and compensation agreements with pay lines and warnings on the worker page (WP-214).
+- Web: templates with merge fields and preview, offers (draft, live pay check, send, void, signed letter), onboarding checklists on the worker page and an open-checklists list, and policies with publish and acknowledgement status (WP-215).
+- Worker portal: public offer review and signing, invite and password reset pages, my home, my onboarding (forms, uploads, tax ID), my policies to acknowledge and sign, and my documents (WP-216).
 - Web: weekly schedule with events and shifts, publish drafts, event pages to assign workers (showing conflict warnings), offers to contractors, and approval of shift requests and swaps (WP-311).
 - Web: time entries with missed-punch entries, edits and history; timesheets by pay period with bulk approval; contractor work logs to approve; pay schedules and periods; webhooks (owner only) (WP-312).
 - Worker portal on the phone: my shifts and the open shift board (claim, request, take, drop, swap), a clock with breaks, my timesheet to submit, and contractor work logs (WP-313).
