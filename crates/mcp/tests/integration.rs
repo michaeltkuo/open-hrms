@@ -618,3 +618,327 @@ async fn time_and_pay_tools_against_the_real_api() {
     .await;
     assert_eq!(decided["status"], "approved", "{decided}");
 }
+
+/// Creates a user with the given access roles and an agent token for them. Returns a client
+/// that acts as that agent, so its calls are subject to the agent rules (approvals are queued).
+async fn agent_client(c: &ApiClient, api_url: &str, email: &str, roles: &[&str]) -> ApiClient {
+    let user = raw(
+        c,
+        reqwest::Method::POST,
+        "/users",
+        Some(json!({ "email": email, "display_name": "Bot", "roles": roles })),
+    )
+    .await;
+    let token = raw(
+        c,
+        reqwest::Method::POST,
+        "/tokens",
+        Some(json!({ "user_id": user["id"], "name": "bot", "actor_type": "agent" })),
+    )
+    .await;
+    ApiClient::new(api_url, token["token"].as_str().unwrap()).unwrap()
+}
+
+/// WP-213: minimum wage, onboarding requirements and notifications.
+#[tokio::test]
+async fn rules_and_notification_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+
+    let wage = tool(
+        &c,
+        "get_minimum_wage",
+        json!({ "state": "FL", "date": "2026-09-29" }),
+    )
+    .await;
+    assert_eq!(wage["cents"], 1400, "{wage}");
+    assert_eq!(wage["effective"], "2025-09-30", "{wage}");
+
+    let reqs = tool(
+        &c,
+        "get_onboarding_requirements",
+        json!({ "worker_type": "employee", "state": "GA", "employee_count": 12 }),
+    )
+    .await;
+    assert!(!reqs.is_null(), "{reqs}");
+
+    let unread = tool(&c, "list_notifications", json!({ "unread": true })).await;
+    assert!(unread.is_array(), "{unread}");
+
+    // A missing state is refused by the API and comes back as a readable tool error.
+    let replies = exchange(&c, &[call(2, "get_minimum_wage", json!({}))]).await;
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+}
+
+/// WP-213: pay agreements and pay term checks. Warnings come back but never block saving.
+#[tokio::test]
+async fn agreement_and_pay_term_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (_eid, _loc, role, worker) = base_records(&c).await;
+
+    // Checking saves nothing: the worker has no agreement until one is created.
+    let check = tool(
+        &c,
+        "check_pay_terms",
+        json!({ "worker_type": "contractor", "state": "FL", "date": "2026-01-05",
+            "lines": [{ "basis": "salary", "amount": 500000 }] }),
+    )
+    .await;
+    assert!(check["errors"].as_array().unwrap().is_empty(), "{check}");
+    assert_eq!(
+        check["warnings"][0]["kind"], "employee_basis_for_contractor",
+        "{check}"
+    );
+    assert!(
+        tool(&c, "list_agreements", json!({ "worker_id": worker }))
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let first = tool(
+        &c,
+        "create_agreement",
+        json!({ "worker_id": worker, "effective_date": "2026-01-05",
+            "lines": [{ "role_id": role, "basis": "hourly", "amount": 2500 }] }),
+    )
+    .await;
+    assert_eq!(first["agreement"]["version"], 1, "{first}");
+    assert!(first["warnings"].as_array().unwrap().is_empty(), "{first}");
+
+    // A risky term is saved anyway and its warning is returned with the agreement.
+    let second = tool(
+        &c,
+        "create_agreement",
+        json!({ "worker_id": worker, "effective_date": "2026-06-01",
+            "lines": [{ "basis": "salary", "amount": 500000 }] }),
+    )
+    .await;
+    assert_eq!(second["agreement"]["version"], 2, "{second}");
+    assert_eq!(
+        second["warnings"][0]["kind"], "employee_basis_for_contractor",
+        "{second}"
+    );
+
+    let listed = tool(&c, "list_agreements", json!({ "worker_id": worker })).await;
+    assert_eq!(listed.as_array().unwrap().len(), 2, "{listed}");
+}
+
+/// WP-213: offers and templates. An agent's send is queued until a person approves it.
+#[tokio::test]
+async fn offer_and_template_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (eid, loc, role, _worker) = base_records(&c).await;
+
+    raw(
+        &c,
+        reqwest::Method::POST,
+        "/templates",
+        Some(json!({ "kind": "offer_letter", "name": "Standard",
+            "body": "# Offer\n\nDear {{ candidate.full_name }},\n\n{{ offer.pay_terms_html }}" })),
+    )
+    .await;
+    let templates = tool(&c, "list_templates", json!({ "kind": "offer_letter" })).await;
+    assert_eq!(templates.as_array().unwrap().len(), 1, "{templates}");
+    let template_id = templates[0]["id"].clone();
+
+    let offer = tool(
+        &c,
+        "create_offer",
+        json!({
+            "candidate_first_name": "Ada", "candidate_last_name": "Lovelace",
+            "candidate_email": "ada@example.com", "worker_type": "employee",
+            "flsa_status": "non_exempt", "legal_employer_id": eid, "home_location_id": loc,
+            "template_id": template_id, "role_ids": [role],
+            "pay_lines": [{ "role_id": role, "basis": "hourly", "amount": 2500 }],
+            "start_date": "2027-07-01", "expires_on": "2027-06-15"
+        }),
+    )
+    .await;
+    let offer_id = offer["id"].as_str().unwrap().to_string();
+
+    let updated = tool(
+        &c,
+        "update_offer",
+        json!({ "id": offer_id, "custom_clauses": "Studio provides equipment." }),
+    )
+    .await;
+    assert_eq!(
+        updated["custom_clauses"], "Studio provides equipment.",
+        "{updated}"
+    );
+    assert_eq!(
+        tool(&c, "get_offer", json!({ "id": offer_id })).await["status"],
+        "draft"
+    );
+    assert_eq!(
+        tool(&c, "list_offers", json!({ "status": "draft" }))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // The agent's send is queued: the offer stays a draft until a person approves the pending action.
+    let bot = agent_client(&c, &api_url, "recruiter@test.dev", &["hr_admin"]).await;
+    let queued = tool(&bot, "send_offer", json!({ "id": offer_id })).await;
+    assert_eq!(queued["kind"], "offer.send", "{queued}");
+    assert_eq!(queued["status"], "pending", "{queued}");
+    assert_eq!(
+        tool(&c, "get_offer", json!({ "id": offer_id })).await["status"],
+        "draft"
+    );
+
+    let pending = tool(&c, "list_pending_actions", json!({ "status": "pending" })).await;
+    assert_eq!(pending[0]["id"], queued["id"], "{pending}");
+    raw(
+        &c,
+        reqwest::Method::POST,
+        &format!(
+            "/pending-actions/{}/approve",
+            queued["id"].as_str().unwrap()
+        ),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        tool(&c, "get_offer", json!({ "id": offer_id })).await["status"],
+        "sent"
+    );
+}
+
+/// WP-213: onboarding checklists and tasks, policies and document metadata.
+#[tokio::test]
+async fn onboarding_policy_and_document_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (eid, loc, _role, _worker) = base_records(&c).await;
+
+    // A new employee in the same state starts as a candidate, which can begin onboarding.
+    let hire = tool(
+        &c,
+        "create_worker",
+        json!({ "legal_first_name": "Ben", "legal_last_name": "Diaz", "email": "ben@example.com",
+            "worker_type": "employee", "flsa_status": "non_exempt",
+            "legal_employer_id": eid, "home_location_id": loc }),
+    )
+    .await;
+    let hire_id = hire["id"].as_str().unwrap().to_string();
+    let checklist = raw(
+        &c,
+        reqwest::Method::POST,
+        &format!("/workers/{hire_id}/onboarding"),
+        Some(json!({ "start_date": "2027-07-01" })),
+    )
+    .await;
+
+    let open = tool(&c, "list_onboarding", json!({})).await;
+    assert_eq!(open.as_array().unwrap().len(), 1, "{open}");
+    let got = tool(&c, "get_onboarding", json!({ "worker_id": hire_id })).await;
+    assert_eq!(got["id"], checklist["id"], "{got}");
+
+    let task = tool(
+        &c,
+        "add_onboarding_task",
+        json!({ "checklist_id": checklist["id"], "title": "Sign the handbook receipt",
+            "assignee": "worker", "required": true, "due_date": "2027-06-30" }),
+    )
+    .await;
+    assert_eq!(task["title"], "Sign the handbook receipt", "{task}");
+
+    let policy = tool(
+        &c,
+        "create_policy",
+        json!({ "title": "Remote work", "body": "Work from the studio.",
+            "worker_types": ["employee"], "required_at_onboarding": false, "requires_signature": false }),
+    )
+    .await;
+    assert_eq!(policy["title"], "Remote work", "{policy}");
+    assert_eq!(
+        tool(&c, "list_policies", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Document records are listed as metadata; this worker has none yet.
+    assert!(
+        tool(
+            &c,
+            "list_documents",
+            json!({ "worker_id": hire_id, "category": "tax_form" })
+        )
+        .await
+        .as_array()
+        .unwrap()
+        .is_empty()
+    );
+}
+
+/// WP-213: personnel actions. An agent's request is pending, and its approval is queued for a person.
+#[tokio::test]
+async fn personnel_action_tools_against_the_real_api() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let (eid, loc, _role, _worker) = base_records(&c).await;
+    let candidate = tool(
+        &c,
+        "create_worker",
+        json!({ "legal_first_name": "Cy", "legal_last_name": "Park", "email": "cy@example.com",
+            "worker_type": "employee", "flsa_status": "non_exempt",
+            "legal_employer_id": eid, "home_location_id": loc }),
+    )
+    .await;
+    let cid = candidate["id"].as_str().unwrap().to_string();
+
+    let bot = agent_client(&c, &api_url, "hr-bot@test.dev", &["hr_admin"]).await;
+    let request = tool(
+        &bot,
+        "request_personnel_action",
+        json!({ "worker_id": cid, "action_type": "hire", "effective_date": "2026-01-05",
+            "reason_code": "new_hire", "change": { "status": "active", "start_date": "2026-01-05" } }),
+    )
+    .await;
+    let action_id = request["id"].as_str().unwrap().to_string();
+    assert_eq!(request["status"], "pending", "{request}");
+
+    let listed = tool(
+        &c,
+        "list_personnel_actions",
+        json!({ "worker_id": cid, "status": "pending" }),
+    )
+    .await;
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+
+    // The agent's approval is queued as a pending action, and the worker stays a candidate.
+    let queued = tool(&bot, "approve_personnel_action", json!({ "id": action_id })).await;
+    assert_eq!(queued["status"], "pending", "{queued}");
+    assert_eq!(
+        tool(&c, "get_worker", json!({ "id": cid })).await["status"],
+        "candidate"
+    );
+    let pending = tool(&c, "list_pending_actions", json!({ "status": "pending" })).await;
+    assert_eq!(pending[0]["id"], queued["id"], "{pending}");
+
+    // A person approves the queued action, which applies the hire.
+    raw(
+        &c,
+        reqwest::Method::POST,
+        &format!(
+            "/pending-actions/{}/approve",
+            queued["id"].as_str().unwrap()
+        ),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        tool(&c, "get_worker", json!({ "id": cid })).await["status"],
+        "active"
+    );
+}
