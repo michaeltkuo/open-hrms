@@ -341,3 +341,204 @@ export interface UpdateWorkLocation {
   time_zone?: string;
   active?: boolean;
 }
+
+// WP-411: time off (mirrors crates/core/src/time_off.rs, time_off_requests.rs, store users.rs `User`)
+
+/** Built-in access roles (crates/core/src/auth.rs AccessRole, snake_case). */
+export type AccessRole =
+  | "owner"
+  | "hr_admin"
+  | "payroll_admin"
+  | "manager"
+  | "employee"
+  | "contractor"
+  | "accountant"
+  | "investigator";
+
+/** GET /me: the signed-in account. Permissions are derived from `roles` in the UI. */
+export interface CurrentUser {
+  id: Uuid;
+  organization_id: Uuid;
+  email: string;
+  display_name: string;
+  worker_id: Uuid | null;
+  roles: AccessRole[];
+  active: boolean;
+  created_at: string;
+}
+
+/** A kind of time off (GET/POST /time-off/types, PATCH /time-off/types/{id}). */
+export interface TimeOffType {
+  id: Uuid;
+  organization_id: Uuid;
+  name: string;
+  code: string;
+  paid: boolean;
+  tracks_balance: boolean;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /time-off/types body. `paid` and `tracks_balance` default to true. */
+export interface NewTimeOffType {
+  name: string;
+  code: string;
+  paid?: boolean;
+  tracks_balance?: boolean;
+}
+
+/** PATCH /time-off/types/{id} body. Omit to leave unchanged. The code cannot change. */
+export interface UpdateTimeOffType {
+  name?: string;
+  paid?: boolean;
+  tracks_balance?: boolean;
+  active?: boolean;
+}
+
+/** How a policy earns balance. Serialized with `method` as the tag (crates/core/src/time_off.rs AccrualMethod). */
+export type AccrualMethod =
+  | { method: "per_hour_worked"; minutes_per_hour_worked: number }
+  | { method: "per_pay_period"; minutes: number }
+  | { method: "annual_grant"; minutes: number; grant_month: number; grant_day: number }
+  | { method: "none" };
+
+/** A rule that gives workers of some types and locations a balance of one type. */
+export interface TimeOffPolicy {
+  id: Uuid;
+  organization_id: Uuid;
+  type_id: Uuid;
+  name: string;
+  worker_types: WorkerType[];
+  /** Empty means every work location. */
+  location_ids: Uuid[];
+  accrual: AccrualMethod;
+  cap_minutes: number | null;
+  carryover_minutes: number | null;
+  waiting_days: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /time-off/policies body. */
+export interface NewTimeOffPolicy {
+  type_id: Uuid;
+  name: string;
+  worker_types: WorkerType[];
+  location_ids?: Uuid[];
+  accrual: AccrualMethod;
+  cap_minutes?: number | null;
+  carryover_minutes?: number | null;
+  waiting_days?: number;
+}
+
+/** PATCH /time-off/policies/{id} body. Omit to leave unchanged; null clears `cap_minutes` or `carryover_minutes`. */
+export interface UpdateTimeOffPolicy {
+  name?: string;
+  worker_types?: WorkerType[];
+  location_ids?: Uuid[];
+  accrual?: AccrualMethod;
+  cap_minutes?: number | null;
+  carryover_minutes?: number | null;
+  waiting_days?: number;
+  active?: boolean;
+}
+
+/** A company holiday. `legal_employer_id` null means it applies to every employer. */
+export interface Holiday {
+  id: Uuid;
+  organization_id: Uuid;
+  legal_employer_id: Uuid | null;
+  /** "YYYY-MM-DD" */
+  date: string;
+  name: string;
+  paid: boolean;
+}
+
+/** POST /holidays body. */
+export interface NewHoliday {
+  legal_employer_id?: Uuid | null;
+  /** "YYYY-MM-DD" */
+  date: string;
+  name: string;
+  paid?: boolean;
+}
+
+/** POST /holidays/federal body. Returns the holidays added; dates already present are skipped. */
+export interface InstallFederalHolidays {
+  year: number;
+  legal_employer_id?: Uuid | null;
+}
+
+export type LedgerKind = "accrual" | "grant" | "used" | "adjustment" | "carryover" | "expired";
+
+/** One line of a worker's balance ledger. Positive minutes add to the balance. */
+export interface LedgerEntry {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  type_id: Uuid;
+  /** "YYYY-MM-DD" */
+  date: string;
+  minutes: number;
+  kind: LedgerKind;
+  reference: string | null;
+  note: string | null;
+  created_by: Uuid;
+  created_at: string;
+}
+
+/** POST /workers/{id}/time-off/adjust body. `minutes` is non-zero; `note` is required. */
+export interface AdjustBalance {
+  type_id: Uuid;
+  minutes: number;
+  note: string;
+}
+
+/** One row of GET /workers/{id}/time-off/balances. The API key for the type is `type`. */
+export interface TypeBalance {
+  type: TimeOffType;
+  balance_minutes: number;
+}
+
+export type RequestStatus = "pending" | "approved" | "denied" | "cancelled";
+
+/** Minutes charged on one date. */
+export interface DayPart {
+  /** "YYYY-MM-DD" */
+  date: string;
+  minutes: number;
+}
+
+/** A time-off request (GET /time-off/requests, GET /time-off/calendar). */
+export interface TimeOffRequest {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  type_id: Uuid;
+  days: DayPart[];
+  /** "YYYY-MM-DD" */
+  start_date: string;
+  /** "YYYY-MM-DD" */
+  end_date: string;
+  total_minutes: number;
+  note: string | null;
+  status: RequestStatus;
+  decided_by: Uuid | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /time-off/requests/{id}/approve body. Only the owner may set `allow_negative`. */
+export interface ApproveTimeOffRequest {
+  allow_negative?: boolean;
+  note?: string;
+}
+
+/** POST /time-off/requests/{id}/deny body. The note is required. */
+export interface DenyTimeOffRequest {
+  note: string;
+}
