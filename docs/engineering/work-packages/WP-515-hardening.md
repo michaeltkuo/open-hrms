@@ -34,5 +34,10 @@ Runs after WP-509 (it edits the same store modules). Fixes the small gaps the bu
    `OnboardingTask` and `OnboardingChecklist` more than once (TypeScript merges them). Keep one declaration of each with
    the union of fields that matches the Rust JSON; `cd apps/web && pnpm build` must still pass.
 
+7. **Scopes in the web app.** On the users page (`apps/web/src/pages/UsersPage.tsx` or wherever users are listed; you
+   own that file for this item), a user with the manager role gets a "Scope" section: list `GET /users/{id}/scopes`,
+   add (kind department / work_location / legal_employer, then pick from that list), remove (`DELETE /user-scopes/{id}`).
+   Owner only (UsersManage). Note under it: "Managers see their reports plus these."
+
 ## Done when
 `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` and `cd apps/web && pnpm build` pass.
