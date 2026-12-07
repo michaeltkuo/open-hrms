@@ -112,7 +112,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-407](work-packages/WP-407-contractor-payments.md) | Contractor payments | — | ✅ |
 | [WP-408](work-packages/WP-408-year-end.md) | Year-end center + 1099-NEC export | 404, 407 | ⬜ |
 | [WP-409](work-packages/WP-409-mcp-v04.md) | MCP tools v0.4 | 401–408 | ⬜ |
-| [WP-411](work-packages/WP-411-time-off.md) | Web: time off | 401, 402 | ⬜ |
+| [WP-411](work-packages/WP-411-time-off.md) | Web: time off | 401, 402 | ✅ |
 | [WP-412](work-packages/WP-412-pay.md) | Web: pay runs, inputs, exports, contractor payments, year-end | 404–408 | ⬜ |
 | [WP-413](work-packages/WP-413-portal-v04.md) | Portal: time off, pay and tax documents | 401–408 | ⬜ |
 
