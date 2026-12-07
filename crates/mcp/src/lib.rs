@@ -173,10 +173,16 @@ async fn call_tool_request(client: &ApiClient, params: &Value) -> Result<Value, 
     };
     // A failed call is a normal result with isError set, so the agent can read the reason.
     let (text, is_error) = match run_tool(client, tool, args).await {
-        Ok(value) => (
-            serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string()),
-            false,
-        ),
+        Ok((status, value)) => {
+            let json = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+            // 202: the API queued the call for a person to approve; say so before the JSON.
+            let text = if status == 202 {
+                format!("Pending human approval:\n{json}")
+            } else {
+                json
+            };
+            (text, false)
+        }
         Err(message) => (message, true),
     };
     Ok(json!({
@@ -191,7 +197,11 @@ async fn run_tool(
     client: &ApiClient,
     tool: ToolDef,
     mut args: Map<String, Value>,
-) -> Result<Value, String> {
+) -> Result<(u16, Value), String> {
+    // Arguments a tool fixes whatever the caller sends (e.g. the import tool is dry-run only).
+    for (name, value) in tool.forced_args() {
+        args.insert(name.to_string(), value);
+    }
     let (method, template) = match tool.call {
         Route::Get(p) => (Method::GET, p),
         Route::Post(p) => (Method::POST, p),

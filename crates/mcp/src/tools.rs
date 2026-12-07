@@ -23,6 +23,16 @@ pub struct ToolDef {
     pub call: Route,
 }
 
+impl ToolDef {
+    /// Arguments sent with every call regardless of what the caller passed.
+    pub fn forced_args(&self) -> Vec<(&'static str, Value)> {
+        match self.name {
+            "import_workers_dry_run" => vec![("dry_run", Value::Bool(true))],
+            _ => Vec::new(),
+        }
+    }
+}
+
 const PAY_BASIS: &[&str] = &[
     "hourly",
     "per_event",
@@ -882,6 +892,24 @@ pub fn tools() -> Vec<ToolDef> {
                 )
             },
             call: Route::Post("/onboarding/{checklist_id}/tasks"),
+        },
+        ToolDef {
+            name: "import_workers_dry_run",
+            description: "Check a CSV of workers before import: reports each row as would_create, duplicate or error. Never creates anyone; a person runs the real import in the HRMS.",
+            schema: || {
+                object(
+                    json!({
+                        "profile": text("Column profile: `open_hrms`, `patriot_employees`, or a saved profile id."),
+                        "csv": text("The CSV text, header row first."),
+                        "legal_employer_id": uuid("Legal employer the workers would belong to."),
+                        "default_worker_type": choice(WORKER_TYPE, "Worker type for rows that do not give one."),
+                        "hire_started": boolean("Treat rows whose start date has passed as hired. Defaults to false."),
+                        "allow_duplicates": boolean("Report rows matching an existing worker as importable. Defaults to false."),
+                    }),
+                    &["profile", "csv", "legal_employer_id", "default_worker_type"],
+                )
+            },
+            call: Route::Post("/imports/workers"),
         },
         ToolDef {
             name: "list_policies",

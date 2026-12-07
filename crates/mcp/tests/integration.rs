@@ -194,7 +194,12 @@ async fn tool(client: &ApiClient, name: &str, arguments: Value) -> Value {
         "{name} failed: {}",
         text_of(reply)
     );
-    serde_json::from_str(text_of(reply)).unwrap()
+    let text = text_of(reply);
+    serde_json::from_str(
+        text.strip_prefix("Pending human approval:\n")
+            .unwrap_or(text),
+    )
+    .unwrap()
 }
 
 /// WP-108: every tool's arguments match the real handlers (tools were written from specs).
@@ -303,6 +308,7 @@ async fn raw(c: &ApiClient, method: reqwest::Method, path: &str, body: Option<Va
     c.send(method, path, &[], body.as_ref())
         .await
         .unwrap_or_else(|e| panic!("{path} failed: {e}"))
+        .1
 }
 
 /// Creates the records every scheduling and time test needs: an employer, a location, a job
@@ -785,7 +791,13 @@ async fn offer_and_template_tools_against_the_real_api() {
 
     // The agent's send is queued: the offer stays a draft until a person approves the pending action.
     let bot = agent_client(&c, &api_url, "recruiter@test.dev", &["hr_admin"]).await;
-    let queued = tool(&bot, "send_offer", json!({ "id": offer_id })).await;
+    let replies = exchange(&bot, &[call(1, "send_offer", json!({ "id": offer_id }))]).await;
+    assert!(
+        text_of(&replies[0]).starts_with("Pending human approval:\n"),
+        "{}",
+        text_of(&replies[0])
+    );
+    let queued = tool(&c, "list_pending_actions", json!({ "status": "pending" })).await[0].clone();
     assert_eq!(queued["kind"], "offer.send", "{queued}");
     assert_eq!(queued["status"], "pending", "{queued}");
     assert_eq!(
@@ -941,4 +953,30 @@ async fn personnel_action_tools_against_the_real_api() {
         tool(&c, "get_worker", json!({ "id": cid })).await["status"],
         "active"
     );
+}
+
+/// The import tool is a dry run whatever the caller sends: nobody is created.
+#[tokio::test]
+async fn import_tool_is_always_a_dry_run() {
+    let (api_url, token) = start_api().await;
+    let c = ApiClient::new(&api_url, &token).unwrap();
+    let employer = tool(
+        &c,
+        "create_legal_employer",
+        json!({ "name": "Studio LLC", "address": address() }),
+    )
+    .await;
+    let csv =
+        "legal_first_name,legal_last_name,email,start_date\nAna,Lopez,ana@test.dev,2026-01-05\n";
+    let report = tool(
+        &c,
+        "import_workers_dry_run",
+        json!({ "profile": "open_hrms", "csv": csv, "legal_employer_id": employer["id"],
+            "default_worker_type": "contractor", "dry_run": false }),
+    )
+    .await;
+    assert_eq!(report["dry_run"], true, "{report}");
+    assert_eq!(report["created"], 0, "{report}");
+    let workers = tool(&c, "list_workers", json!({})).await;
+    assert_eq!(workers.as_array().map(Vec::len), Some(0), "{workers}");
 }
