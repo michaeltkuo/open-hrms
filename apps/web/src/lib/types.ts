@@ -2798,3 +2798,290 @@ export interface YearEndForm {
   created_at: string;
   updated_at: string;
 }
+
+// WP-412: pay runs, pay inputs, contractor payments, year-end, export profiles (crates/core/src/{pay_runs,pay_calc,pay_inputs,contractor_payments,year_end,exports}.rs)
+
+/** Pay run lifecycle (crates/core/src/pay_runs.rs PayRunStatus). */
+
+/** What a pay line pays for (crates/core/src/pay_calc.rs EarningType). */
+export type PayEarningType =
+  | "regular"
+  | "overtime"
+  | "per_event"
+  | "per_shift"
+  | "daily"
+  | "salary"
+  | "project_fee"
+  | "per_unit"
+  | "commission"
+  | "bonus"
+  | "reimbursement"
+  | "time_off_paid"
+  | "holiday"
+  | "adjustment"
+  | "minimum_wage_make_up"
+  | "retro";
+
+/** One pay line (crates/core/src/pay_calc.rs PayLineOut). `rate` is cents per hour for hourly lines, cents per unit for unit lines. */
+export interface PayLineOut {
+  earning: PayEarningType;
+  role_id: Uuid | null;
+  minutes: Minutes | null;
+  quantity: number | null;
+  rate: Cents | null;
+  amount: Cents;
+  explanation: string;
+  source_ids: Uuid[];
+}
+
+/** A pay run for one pay period and legal employer (GET/POST /pay-runs, lock). */
+export interface PayRun {
+  id: Uuid;
+  organization_id: Uuid;
+  pay_period_id: Uuid;
+  legal_employer_id: Uuid;
+  status: PayRunStatus;
+  /** Sum of every worker's gross for the run, including retro lines, in cents. */
+  gross_total: Cents;
+  worker_count: number;
+  created_by: Uuid;
+  locked_by: Uuid | null;
+  locked_at: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** One week inside a worker's pay (crates/core/src/pay_runs.rs WeekSummary). */
+export interface PayRunWeek {
+  /** "YYYY-MM-DD" */
+  week_start: string;
+  total_minutes: Minutes;
+  regular_minutes: Minutes;
+  overtime_minutes: Minutes;
+  straight_time: Cents;
+  regular_rate_per_hour: Cents;
+  overtime_premium: Cents;
+  explanation: string[];
+}
+
+/** One worker's totals in a run (PayRunDetail.workers). */
+export interface PayRunWorkerTotal {
+  worker_id: Uuid;
+  worker_type: WorkerType;
+  gross: Cents;
+  worked_minutes: Minutes;
+  warnings: string[];
+}
+
+/** GET /pay-runs/{id} and the response of POST /pay-runs/{id}/build: the run plus per-worker totals. */
+export interface PayRunDetail extends PayRun {
+  workers: PayRunWorkerTotal[];
+}
+
+/** A stored pay line of a run: the line fields flattened next to its ids. */
+export interface PayRunLine extends PayLineOut {
+  id: Uuid;
+  pay_run_id: Uuid;
+  worker_id: Uuid;
+  position: number;
+  for_period_id: Uuid | null;
+}
+
+/** GET /pay-runs/{id}/workers/{worker_id}. */
+export interface PayRunWorkerDetail {
+  pay_run_id: Uuid;
+  worker_id: Uuid;
+  worker_type: WorkerType;
+  gross: Cents;
+  worked_minutes: Minutes;
+  lines: PayRunLine[];
+  weeks: PayRunWeek[];
+  warnings: string[];
+}
+
+/** POST /pay-runs body. */
+export interface PayRunNew {
+  pay_period_id: Uuid;
+  notes?: string | null;
+}
+
+/** Kind of a pay input, tagged by `type` (crates/core/src/pay_inputs.rs InputKind). */
+
+/** Where a pay input is in its life (crates/core/src/pay_inputs.rs InputStatus). */
+
+/** One pay input (GET/POST /pay-inputs). `amount` is cents; absent for commission sales and units. */
+export interface PayInput {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  /** "YYYY-MM-DD". For a collected commission sale this is the payment date. */
+  date: string;
+  kind: PayInputKind;
+  amount: Cents | null;
+  note: string | null;
+  status: PayInputStatus;
+  pay_run_id: Uuid | null;
+  created_by: Uuid;
+  decided_by: Uuid | null;
+  decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /pay-inputs body. */
+export interface PayInputNew {
+  worker_id: Uuid;
+  /** "YYYY-MM-DD" */
+  date: string;
+  kind: PayInputKind;
+  amount?: Cents | null;
+  note?: string | null;
+}
+
+/** How a contractor was paid (crates/core/src/contractor_payments.rs Method). */
+
+/** A payment to a contractor (GET/POST /contractor-payments). */
+export interface ContractorPayment {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  legal_employer_id: Uuid;
+  /** "YYYY-MM-DD" */
+  paid_on: string;
+  amount: Cents;
+  method: ContractorPaymentMethod;
+  reference: string | null;
+  memo: string | null;
+  work_log_ids: Uuid[];
+  event_ids: Uuid[];
+  reportable_1099: boolean;
+  voided: boolean;
+  void_reason: string | null;
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /contractor-payments body. */
+export interface ContractorPaymentNew {
+  worker_id: Uuid;
+  legal_employer_id: Uuid;
+  /** "YYYY-MM-DD" */
+  paid_on: string;
+  amount: Cents;
+  method: ContractorPaymentMethod;
+  reference?: string | null;
+  memo?: string | null;
+  work_log_ids?: Uuid[];
+  event_ids?: Uuid[];
+  reportable_1099?: boolean | null;
+}
+
+/** Which information return a year-end form is (crates/core/src/year_end.rs FormKind). */
+
+/** Where a year-end form is in its life (crates/core/src/year_end.rs FormStatus). */
+
+/** One tax form for one worker, legal employer and tax year (GET /year-end/{year}). */
+export interface YearEndForm {
+  id: Uuid;
+  organization_id: Uuid;
+  tax_year: number;
+  legal_employer_id: Uuid;
+  worker_id: Uuid;
+  kind: YearEndFormKind;
+  status: YearEndFormStatus;
+  /** Wages (W-2) or nonemployee compensation (1099-NEC), in cents. */
+  box1_or_wages: Cents;
+  document_id: Uuid | null;
+  notes: string | null;
+  updated_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** How many forms of one kind are in one status (YearEndSummary.counts). */
+export interface YearEndCount {
+  kind: YearEndFormKind;
+  status: YearEndFormStatus;
+  count: number;
+}
+
+/** One worker's total for one kind across the year (YearEndSummary.totals). */
+export interface YearEndWorkerTotal {
+  worker_id: Uuid;
+  kind: YearEndFormKind;
+  total: Cents;
+}
+
+/** GET /year-end/{year}/summary. Organization-wide, not filtered by legal employer. */
+export interface YearEndSummary {
+  tax_year: number;
+  counts: YearEndCount[];
+  totals: YearEndWorkerTotal[];
+}
+
+/** Columns an export profile can print (crates/core/src/exports.rs Column). */
+export type ExportColumnKey =
+  | "worker_name"
+  | "legal_last_name"
+  | "legal_first_name"
+  | "employee_type"
+  | "email"
+  | "external_id"
+  | "earning_code"
+  | "earning_name"
+  | "hours"
+  | "rate"
+  | "amount"
+  | "period_start"
+  | "period_end"
+  | "pay_date"
+  | "role"
+  | "memo";
+
+/** One printed column and its header (crates/core/src/exports.rs ColumnSpec). */
+export interface ExportColumnSpec {
+  column: ExportColumnKey;
+  header: string;
+}
+
+/** Layout of an export: one line per earning, or one row per worker (crates/core/src/exports.rs Granularity). */
+export type ExportGranularity = "line_per_earning" | "row_per_worker";
+
+/** An export profile. Built-in profiles (`builtin: true`) are read only. */
+export interface ExportProfile {
+  id: Uuid;
+  organization_id: Uuid;
+  name: string;
+  columns: ExportColumnSpec[];
+  granularity: ExportGranularity;
+  /** Payroll code per earning type. Only the codes that are set appear. */
+  earning_codes: Partial<Record<PayEarningType, string>>;
+  include_contractors: boolean;
+  /** strftime pattern, e.g. "%m/%d/%Y". */
+  date_format: string;
+  builtin: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /export-profiles body. */
+export interface ExportProfileNew {
+  name: string;
+  columns: ExportColumnSpec[];
+  granularity: ExportGranularity;
+  earning_codes?: Partial<Record<PayEarningType, string>>;
+  include_contractors?: boolean;
+  date_format?: string;
+}
+
+/** PATCH /export-profiles/{id} body. Only the fields sent change. */
+export interface ExportProfileUpdate {
+  name?: string;
+  columns?: ExportColumnSpec[];
+  granularity?: ExportGranularity;
+  earning_codes?: Partial<Record<PayEarningType, string>>;
+  include_contractors?: boolean;
+  date_format?: string;
+}
