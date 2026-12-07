@@ -1417,3 +1417,314 @@ export interface AgreementCreated {
   agreement: Agreement;
   warnings: AgreementWarning[];
 }
+
+// ---- WP-215: templates, offers, onboarding, policies (mirrors crates/core/src/{templates,offers,onboarding,forms,policies}.rs) ----
+
+/** Kinds of document template (TemplateKind). */
+export type TemplateKind = "offer_letter" | "contractor_agreement";
+
+/** A stored template (GET /templates, GET /templates/{id}). */
+export interface Template {
+  id: Uuid;
+  organization_id: Uuid;
+  kind: TemplateKind;
+  name: string;
+  body: string;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /templates body. */
+export interface NewTemplate {
+  kind: TemplateKind;
+  name: string;
+  body: string;
+}
+
+/** PATCH /templates/{id} body. Only the fields that change. */
+export interface UpdateTemplate {
+  name?: string;
+  body?: string;
+  active?: boolean;
+}
+
+/** POST /templates/preview response. */
+export interface TemplatePreview {
+  html: string;
+}
+
+/** Offer lifecycle (OfferStatus). */
+export type OfferStatus = "draft" | "sent" | "accepted" | "declined" | "expired" | "void";
+
+/** A stored offer (GET /offers, GET /offers/{id}). Never includes the letter HTML. */
+export interface Offer {
+  id: Uuid;
+  organization_id: Uuid;
+  /** The worker created on acceptance. */
+  worker_id: Uuid | null;
+  candidate_first_name: string;
+  candidate_last_name: string;
+  candidate_email: string;
+  worker_type: WorkerType;
+  flsa_status: FlsaStatus | null;
+  contractor_entity: ContractorEntity | null;
+  business_name: string | null;
+  legal_employer_id: Uuid;
+  home_location_id: Uuid | null;
+  department_id: Uuid | null;
+  manager_id: Uuid | null;
+  template_id: Uuid;
+  role_ids: Uuid[];
+  /** Same shape as a compensation agreement line. */
+  pay_lines: AgreementLineInput[];
+  /** "YYYY-MM-DD" */
+  start_date: string;
+  /** "YYYY-MM-DD" */
+  expires_on: string;
+  custom_clauses: string | null;
+  status: OfferStatus;
+  sent_at: string | null;
+  responded_at: string | null;
+  signature_id: Uuid | null;
+  document_id: Uuid | null;
+  decline_reason: string | null;
+  /** SHA-256 (hex) of the frozen letter, set when the offer is sent. */
+  letter_sha256: string | null;
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /offers body. */
+export interface NewOffer {
+  candidate_first_name: string;
+  candidate_last_name: string;
+  candidate_email: string;
+  worker_type: WorkerType;
+  flsa_status?: FlsaStatus | null;
+  contractor_entity?: ContractorEntity | null;
+  business_name?: string | null;
+  legal_employer_id: Uuid;
+  home_location_id?: Uuid | null;
+  department_id?: Uuid | null;
+  manager_id?: Uuid | null;
+  template_id: Uuid;
+  role_ids?: Uuid[];
+  pay_lines?: AgreementLineInput[];
+  /** "YYYY-MM-DD" */
+  start_date: string;
+  /** "YYYY-MM-DD" */
+  expires_on: string;
+  custom_clauses?: string | null;
+}
+
+/** PATCH /offers/{id} body. Only the fields that change; null clears a nullable field. */
+export interface UpdateOffer {
+  candidate_first_name?: string;
+  candidate_last_name?: string;
+  candidate_email?: string;
+  worker_type?: WorkerType;
+  flsa_status?: FlsaStatus | null;
+  contractor_entity?: ContractorEntity | null;
+  business_name?: string | null;
+  legal_employer_id?: Uuid;
+  home_location_id?: Uuid | null;
+  department_id?: Uuid | null;
+  manager_id?: Uuid | null;
+  template_id?: Uuid;
+  role_ids?: Uuid[];
+  pay_lines?: AgreementLineInput[];
+  start_date?: string;
+  expires_on?: string;
+  custom_clauses?: string | null;
+}
+
+/** Checklist state (ChecklistStatus). */
+export type OnboardingChecklistStatus = "open" | "complete" | "cancelled";
+
+/** What an onboarding task asks for (TaskKind). */
+export type OnboardingTaskKind = "form" | "upload" | "acknowledgement" | "employer" | "custom";
+
+/** Open until completed or waived (TaskStatus). */
+export type OnboardingTaskStatus = "open" | "done" | "waived";
+
+/** Who completes a task (Assignee). */
+export type OnboardingAssignee = "worker" | "employer";
+
+/** One checklist task (inside GET /workers/{id}/onboarding). */
+export interface OnboardingTask {
+  id: Uuid;
+  organization_id: Uuid;
+  checklist_id: Uuid;
+  worker_id: Uuid;
+  position: number;
+  /** Stable key: the requirement key (e.g. "w4"), "policy:<id>" or "custom:<id>". */
+  key: string;
+  title: string;
+  kind: OnboardingTaskKind;
+  assignee: OnboardingAssignee;
+  required: boolean;
+  /** "YYYY-MM-DD" */
+  due_date: string | null;
+  /** The form to fill in, when the task has one. */
+  form_key: string | null;
+  policy_id: Uuid | null;
+  document_id: Uuid | null;
+  status: OnboardingTaskStatus;
+  completed_by: Uuid | null;
+  completed_at: string | null;
+  note: string | null;
+  /** Where the rule comes from (a statute, form or document reference). */
+  source: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A worker's onboarding checklist (GET /workers/{id}/onboarding, GET /me/onboarding). */
+export interface OnboardingChecklist {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  status: OnboardingChecklistStatus;
+  /** "YYYY-MM-DD" */
+  start_date: string;
+  /** Two-letter state the rules were chosen for. */
+  state: string;
+  created_by: Uuid;
+  created_at: string;
+  completed_at: string | null;
+  /** In position order. */
+  tasks: OnboardingTask[];
+}
+
+/** One row of GET /onboarding. */
+export interface OnboardingChecklistSummary {
+  checklist_id: Uuid;
+  worker_id: Uuid;
+  worker_name: string;
+  /** "YYYY-MM-DD" */
+  start_date: string;
+  status: OnboardingChecklistStatus;
+  /** Tasks that are done or waived. */
+  done: number;
+  total: number;
+  /** Open required tasks whose due date has passed. */
+  overdue: number;
+}
+
+/** POST /workers/{id}/onboarding body. */
+export interface NewOnboardingChecklist {
+  /** "YYYY-MM-DD" */
+  start_date: string;
+}
+
+/** POST /onboarding/{checklist_id}/tasks body. */
+export interface NewOnboardingTask {
+  title: string;
+  assignee: OnboardingAssignee;
+  /** "YYYY-MM-DD" */
+  due_date?: string | null;
+  required?: boolean;
+}
+
+/** POST /onboarding-tasks/{id}/complete body. */
+export interface CompleteOnboardingTask {
+  answers?: Record<string, unknown> | null;
+  document_id?: Uuid | null;
+  attest?: boolean | null;
+  note?: string | null;
+}
+
+/** Field types a form may ask for (FieldKind). Money is whole cents. */
+export type OnboardingFieldKind =
+  | { type: "text" }
+  | { type: "date" }
+  | { type: "choice"; options: string[] }
+  | { type: "money" }
+  | { type: "integer" }
+  | { type: "bool" }
+  | { type: "ssn" };
+
+/** One question on a form definition (GET /forms). */
+export interface OnboardingFormField {
+  /** Key in the answers object. Stable. */
+  key: string;
+  label: string;
+  kind: OnboardingFieldKind;
+  required: boolean;
+  help: string;
+}
+
+/** A form definition (GET /forms). `attestation` is the text the person signs, when the form has one. */
+export interface OnboardingFormDef {
+  key: string;
+  title: string;
+  fields: OnboardingFormField[];
+  attestation: string | null;
+}
+
+/** Policy lifecycle (PolicyStatus). */
+export type PolicyStatus = "draft" | "published" | "archived";
+
+/** A policy (GET /policies, GET /policies/{id}). */
+export interface Policy {
+  id: Uuid;
+  organization_id: Uuid;
+  title: string;
+  body: string;
+  /** 0 until the first publish, then incremented by each publish. */
+  version: number;
+  status: PolicyStatus;
+  worker_types: WorkerType[];
+  required_at_onboarding: boolean;
+  requires_signature: boolean;
+  published_at: string | null;
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /policies body. */
+export interface NewPolicy {
+  title: string;
+  body: string;
+  worker_types: WorkerType[];
+  required_at_onboarding?: boolean;
+  requires_signature?: boolean;
+}
+
+/** PATCH /policies/{id} body. Only the fields that change. */
+export interface UpdatePolicy {
+  title?: string;
+  body?: string;
+  worker_types?: WorkerType[];
+  required_at_onboarding?: boolean;
+  requires_signature?: boolean;
+}
+
+/** One applicable worker's acknowledgement of the current policy version (GET /policies/{id}/acknowledgements). */
+export interface PolicyAcknowledgementStatus {
+  worker_id: Uuid;
+  /** "First Last" */
+  name: string;
+  /** null when the worker has not acknowledged the current version. */
+  acknowledged_at: string | null;
+}
+
+/** POST /agreements/check body (crates/core/src/agreements.rs AgreementCheckInput). */
+export interface AgreementCheckInput {
+  worker_type: WorkerType;
+  flsa_status: FlsaStatus | null;
+  /** Two-letter state where the work happens. */
+  state: string;
+  /** "YYYY-MM-DD" */
+  date: string;
+  lines: AgreementLineInput[];
+}
+
+/** POST /agreements/check response. `errors` are field problems; `warnings` never block saving. */
+export interface AgreementCheckResult {
+  errors: { field: string; message: string }[];
+  warnings: AgreementWarning[];
+}
