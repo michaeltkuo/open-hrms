@@ -153,3 +153,9 @@ code.secret { display: block; word-break: break-all; background: #fafaf8; border
 .card dt { color: var(--muted); }
 .card dd { margin: 0; }
 .card fieldset.form { margin: 0; }
+
+/* WP-511 */
+.pre-wrap { white-space: pre-wrap; }
+.card h3 { margin: 16px 0 8px; font-size: 1rem; }
+.card fieldset.checks { margin-top: 4px; }
+.row-actions button.link { margin-right: 8px; }

@@ -1866,3 +1866,378 @@ export interface AgreementCheckResult {
   errors: { field: string; message: string }[];
   warnings: AgreementWarning[];
 }
+
+// WP-511: people management (feedback, corrective actions, HR cases, training, offboarding).
+// Shapes mirror the Rust structs in crates/core/src/{feedback,corrective,cases,training,offboarding}.rs.
+// Dates are "YYYY-MM-DD" strings; timestamps are RFC 3339 strings.
+
+/** Feedback note kinds (crates/core/src/feedback.rs NoteKind). */
+export type FeedbackNoteKind = "praise" | "coaching" | "observation" | "contractor_performance";
+/** Feedback note visibility (crates/core/src/feedback.rs Visibility). */
+export type FeedbackVisibility = "private" | "shared" | "hr_only";
+
+/** A feedback note about a worker (GET /workers/{id}/feedback). */
+export interface FeedbackNote {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  author_user_id: Uuid;
+  kind: FeedbackNoteKind;
+  visibility: FeedbackVisibility;
+  body: string;
+  shift_id: Uuid | null;
+  event_id: Uuid | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /workers/{id}/feedback body. */
+export interface NewFeedbackNote {
+  kind: FeedbackNoteKind;
+  visibility: FeedbackVisibility;
+  body: string;
+}
+
+/** One action item on a 1:1. `owner` is "worker" or "manager". */
+export interface FeedbackActionItem {
+  text: string;
+  owner: "worker" | "manager";
+  due: string | null;
+  done: boolean;
+}
+
+/** A one-on-one (GET /workers/{id}/one-on-ones). */
+export interface OneOnOne {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  manager_user_id: Uuid;
+  held_on: string;
+  notes: string;
+  shared: boolean;
+  action_items: FeedbackActionItem[];
+  next_on: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /workers/{id}/one-on-ones body. */
+export interface NewOneOnOne {
+  held_on: string;
+  notes?: string;
+  shared?: boolean;
+  action_items?: FeedbackActionItem[];
+  next_on?: string | null;
+}
+
+/** PATCH /one-on-ones/{id} body. */
+export interface UpdateOneOnOne {
+  notes?: string;
+  shared?: boolean;
+  action_items?: FeedbackActionItem[];
+  next_on?: string | null;
+}
+
+/** Goal status (crates/core/src/feedback.rs GoalStatus). */
+export type GoalStatus = "active" | "achieved" | "dropped";
+
+/** A goal (GET /workers/{id}/goals). */
+export interface Goal {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  title: string;
+  description: string | null;
+  due: string | null;
+  status: GoalStatus;
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /workers/{id}/goals body. */
+export interface NewGoal {
+  title: string;
+  description?: string | null;
+  due?: string | null;
+}
+
+/** PATCH /goals/{id} body. */
+export interface UpdateGoal {
+  title?: string;
+  description?: string | null;
+  due?: string | null;
+  status?: GoalStatus;
+}
+
+/** A progress check-in on a goal (POST /goals/{id}/check-ins). */
+export interface GoalCheckIn {
+  id: Uuid;
+  goal_id: Uuid;
+  author_user_id: Uuid;
+  note: string;
+  progress_percent: number;
+  at: string;
+}
+
+/** POST /goals/{id}/check-ins body. `progress_percent` is 0 to 100. */
+export interface NewGoalCheckIn {
+  note: string;
+  progress_percent: number;
+}
+
+/** Corrective action level (crates/core/src/corrective.rs CorrectiveLevel). */
+export type CorrectiveLevel = "verbal_warning" | "written_warning" | "final_warning" | "pip";
+/** Corrective action status (crates/core/src/corrective.rs CorrectiveStatus). */
+export type CorrectiveStatus = "draft" | "issued" | "acknowledged" | "closed";
+/** Outcome of a PIP (crates/core/src/corrective.rs PipOutcome). */
+export type PipOutcome = "successful" | "extended" | "unsuccessful";
+
+/** A corrective action or PIP (GET /workers/{id}/corrective-actions). */
+export interface CorrectiveAction {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  level: CorrectiveLevel;
+  incident_date: string;
+  summary: string;
+  details: string;
+  expectations: string;
+  consequences: string;
+  pip_start: string | null;
+  pip_end: string | null;
+  status: CorrectiveStatus;
+  issued_at: string | null;
+  issued_by: Uuid | null;
+  acknowledged_at: string | null;
+  signature_id: Uuid | null;
+  worker_comment: string | null;
+  outcome: PipOutcome | null;
+  closed_at: string | null;
+  created_by: Uuid;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /workers/{id}/corrective-actions body. `pip_start` and `pip_end` are required only for a PIP. */
+export interface NewCorrectiveAction {
+  level: CorrectiveLevel;
+  incident_date: string;
+  summary: string;
+  details?: string;
+  expectations: string;
+  consequences: string;
+  pip_start?: string | null;
+  pip_end?: string | null;
+}
+
+/** HR case type (crates/core/src/cases.rs CaseType). */
+export type CaseType = "complaint" | "harassment_discrimination" | "investigation" | "accommodation" | "workplace_injury" | "other";
+/** HR case status (crates/core/src/cases.rs CaseStatus). */
+export type CaseStatus = "open" | "investigating" | "resolved" | "closed";
+/** Role of a party to a case (crates/core/src/cases.rs PartyRole). */
+export type CasePartyRole = "reporter" | "subject" | "witness" | "affected";
+
+/** An HR case (GET /cases, GET /cases/{id}). Parties are not part of this response. */
+export interface Case {
+  id: Uuid;
+  organization_id: Uuid;
+  number: string;
+  case_type: CaseType;
+  status: CaseStatus;
+  title: string;
+  summary: string;
+  intake_by: Uuid;
+  intake_channel: string;
+  opened_on: string;
+  assigned_user_ids: Uuid[];
+  outcome: string | null;
+  closed_on: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /cases body. `intake_channel` is one of hr, manager, self, other. */
+export interface NewCase {
+  case_type: CaseType;
+  title: string;
+  summary: string;
+  intake_channel: string;
+  opened_on?: string | null;
+  assigned_user_ids?: Uuid[];
+}
+
+/** PATCH /cases/{id} body. `assigned_user_ids` replaces the whole assignee list. */
+export interface UpdateCase {
+  status?: CaseStatus;
+  assigned_user_ids?: Uuid[];
+  outcome?: string | null;
+}
+
+/** POST /cases/{id}/parties body: a linked worker or a free-text name, plus a role. */
+export interface NewCaseParty {
+  worker_id?: Uuid | null;
+  name?: string | null;
+  role: CasePartyRole;
+}
+
+/** An entry on a case timeline (GET /cases/{id}/entries). */
+export interface CaseEntry {
+  id: Uuid;
+  case_id: Uuid;
+  author_user_id: Uuid;
+  kind: string;
+  body: string;
+  document_id: Uuid | null;
+  at: string;
+}
+
+/** POST /cases/{id}/entries body. `kind` is note, interview or evidence; evidence needs `document_id`. */
+export interface NewCaseEntry {
+  kind: string;
+  body: string;
+  document_id?: Uuid | null;
+}
+
+/** Training item kind (crates/core/src/training.rs ItemKind). */
+export type TrainingItemKind = "training" | "certification";
+/** Training assignment status (crates/core/src/training.rs AssignmentStatus). */
+export type TrainingAssignmentStatus = "open" | "done" | "cancelled";
+/** Standing of one required item for one worker (crates/core/src/training.rs Standing). */
+export type TrainingStanding = "current" | "expiring_soon" | "expired" | "missing";
+
+/** A training or certification item (GET /training-items). `valid_for_days` null means it never expires. */
+export interface TrainingItem {
+  id: Uuid;
+  organization_id: Uuid;
+  name: string;
+  kind: TrainingItemKind;
+  description: string | null;
+  valid_for_days: number | null;
+  required_for_role_ids: Uuid[];
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /training-items body. */
+export interface NewTrainingItem {
+  name: string;
+  kind: TrainingItemKind;
+  description?: string | null;
+  valid_for_days?: number | null;
+  required_for_role_ids?: Uuid[];
+}
+
+/** PATCH /training-items/{id} body. Send null to clear `description` or `valid_for_days`. */
+export interface UpdateTrainingItem {
+  name?: string;
+  kind?: TrainingItemKind;
+  description?: string | null;
+  valid_for_days?: number | null;
+  required_for_role_ids?: Uuid[];
+  active?: boolean;
+}
+
+/** A completion record for a worker (GET /workers/{id}/training-records, GET /training/expiring). */
+export interface TrainingRecord {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  item_id: Uuid;
+  completed_on: string;
+  expires_on: string | null;
+  document_id: Uuid | null;
+  certificate_number: string | null;
+  verified_by: Uuid | null;
+  created_at: string;
+}
+
+/** POST /workers/{id}/training-records body. */
+export interface NewTrainingRecord {
+  item_id: Uuid;
+  completed_on: string;
+  expires_on?: string | null;
+  document_id?: Uuid | null;
+  certificate_number?: string | null;
+}
+
+/** A training assignment to a worker (GET /training-assignments). */
+export interface TrainingAssignment {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  item_id: Uuid;
+  due_on: string;
+  status: TrainingAssignmentStatus;
+  assigned_by: Uuid;
+  created_at: string;
+}
+
+/** POST /training-assignments body. */
+export interface NewTrainingAssignment {
+  worker_id: Uuid;
+  item_id: Uuid;
+  due_on: string;
+}
+
+/** One required item and the worker's standing on it (GET /workers/{id}/training-standing). */
+export interface TrainingItemStanding {
+  item_id: Uuid;
+  item_name: string;
+  standing: TrainingStanding;
+}
+
+/** Separation reason (crates/core/src/offboarding.rs Separation). */
+export type Separation = "voluntary" | "involuntary" | "end_of_contract" | "retirement" | "death" | "other";
+/** Offboarding status (crates/core/src/offboarding.rs OffboardingStatus). */
+export type OffboardingStatus = "open" | "complete" | "cancelled";
+/** Offboarding task status (crates/core/src/offboarding.rs TaskStatus). */
+export type OffboardingTaskStatus = "open" | "done" | "waived";
+
+/** An offboarding case (GET /offboarding). */
+export interface Offboarding {
+  id: Uuid;
+  organization_id: Uuid;
+  worker_id: Uuid;
+  personnel_action_id: Uuid | null;
+  separation: Separation;
+  reason: string;
+  notice_date: string | null;
+  last_day: string;
+  rehire_eligible: boolean | null;
+  status: OffboardingStatus;
+  created_by: Uuid;
+  created_at: string;
+  completed_at: string | null;
+}
+
+/** One checklist task of an offboarding. `assignee` is employer, worker or manager. */
+export interface OffboardingTask {
+  id: Uuid;
+  offboarding_id: Uuid;
+  key: string;
+  title: string;
+  assignee: string;
+  due_on: string | null;
+  status: OffboardingTaskStatus;
+  note: string | null;
+  completed_by: Uuid | null;
+  completed_at: string | null;
+  position: number;
+}
+
+/** An offboarding with its tasks (GET /workers/{id}/offboarding, POST /workers/{id}/offboarding). */
+export interface OffboardingDetail extends Offboarding {
+  tasks: OffboardingTask[];
+}
+
+/** POST /workers/{id}/offboarding body. */
+export interface NewOffboarding {
+  separation: Separation;
+  reason?: string | null;
+  notice_date?: string | null;
+  last_day: string;
+  rehire_eligible?: boolean | null;
+  personnel_action_id?: Uuid | null;
+}
