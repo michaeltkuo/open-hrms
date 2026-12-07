@@ -2135,6 +2135,106 @@ export interface NewTrainingItem {
   required_for_role_ids?: Uuid[];
 }
 
+// WP-512: reports, compliance dashboard, terminology (crates/api/src/routes/{reports,compliance,terminology}.rs)
+
+/** One cell of a report table: a string, a number, a boolean or null (crates/core/src/reports.rs Table). */
+export type ReportCell = string | number | boolean | null;
+
+/** A report result (GET /reports/{name}): column names and rows aligned with them. */
+export interface ReportTable {
+  columns: string[];
+  rows: ReportCell[][];
+}
+
+/** Compliance item urgency (crates/core/src/compliance.rs Severity). */
+export type ComplianceSeverity = "overdue" | "due_soon" | "info";
+
+/** Compliance item kind (crates/core/src/compliance.rs ItemKind). */
+export type ComplianceItemKind =
+  | "i9_section1_missing"
+  | "i9_section2"
+  | "new_hire_report"
+  | "everify"
+  | "work_authorization_expiring"
+  | "certification_expiring"
+  | "policy_unacknowledged"
+  | "document_expiring"
+  | "offboarding_task";
+
+/** One item needing attention (GET /compliance). `link` is relative to the app root. */
+export interface ComplianceItem {
+  kind: ComplianceItemKind;
+  severity: ComplianceSeverity;
+  worker_id: Uuid | null;
+  worker_name: string | null;
+  due_date: string | null;
+  title: string;
+  link: string;
+}
+
+/** Overdue and due-soon totals; info items are not counted. */
+export interface ComplianceCounts {
+  overdue: number;
+  due_soon: number;
+}
+
+/** The compliance dashboard (GET /compliance). */
+export interface ComplianceReport {
+  counts: ComplianceCounts;
+  items: ComplianceItem[];
+}
+
+/** A term as the UI sees it: the override if set, otherwise the default (GET /terms). */
+export interface Term {
+  key: string;
+  singular: string;
+  plural: string;
+  custom: boolean;
+}
+
+/** Body for PUT /terms/{key}. */
+export interface SetTerm {
+  singular: string;
+  plural: string;
+}
+
+/** A role in a starter kit (GET /starter-kits). */
+export interface StarterRoleSummary {
+  name: string;
+  default_pay_basis: PayBasis;
+  default_rate: Cents | null;
+}
+
+/** A term a starter kit renames (GET /starter-kits). */
+export interface StarterTermSummary {
+  key: string;
+  singular: string;
+  plural: string;
+}
+
+/** A starter setup (GET /starter-kits). */
+export interface StarterKitSummary {
+  key: string;
+  name: string;
+  description: string;
+  roles: StarterRoleSummary[];
+  departments: string[];
+  custom_field_labels: string[];
+  terms: StarterTermSummary[];
+}
+
+/** Counts returned by POST /starter-kits/{key}/install. */
+export interface StarterKitInstall {
+  key: string;
+  roles_created: number;
+  roles_skipped: number;
+  departments_created: number;
+  departments_skipped: number;
+  custom_fields_created: number;
+  custom_fields_skipped: number;
+  terms_set: number;
+}
+
 /** PATCH /training-items/{id} body. Send null to clear `description` or `valid_for_days`. */
 export interface UpdateTrainingItem {
   name?: string;
