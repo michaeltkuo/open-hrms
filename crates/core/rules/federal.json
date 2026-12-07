@@ -13,5 +13,7 @@
     {"tax_year": 2025, "cents": 60000, "source": "26 U.S.C. 6041A (pre-2026)"},
     {"tax_year": 2026, "cents": 200000, "source": "One Big Beautiful Bill Act §70433; indexed after 2026"}
   ],
-  "verify": []
+  "verify": [
+    "1099-NEC threshold: $2,000 for payments in 2026 under the 2025 tax law (OBBBA), indexed after 2026; confirm with IRS instructions before filing"
+  ]
 }

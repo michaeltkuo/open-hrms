@@ -77,6 +77,7 @@ pending agent actions, public links). The scaffold (permissions, all v0.2 migrat
 - Time-off denial and timesheet approval don't notify the worker; self-approval of one's own timesheet isn't blocked (WP-306, WP-402).
 - HR case and training attachments show without a download link (an anchor can't send the bearer token) (WP-511).
 - Workers can't report a concern anonymously (`NewSelfCase` has no anonymous flag) (WP-513).
+- Year-to-date earnings report counts pay runs only, not contractor payments recorded outside runs (WP-506). Duplicate `TrainingItemStanding`, `ShiftSwap`, `OnboardingTask` and `OnboardingChecklist` declarations in web `lib/types.ts` (they merge; clean up).
 - Manager scoping to their own reports (PLT-2, v0.5).
 
 ## v0.3–v0.5 (built in parallel)
@@ -113,9 +114,9 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-403](work-packages/WP-403-pay-calc.md) | Pay calculation engine (pure) | 307 | ✅ |
 | [WP-404](work-packages/WP-404-pay-runs.md) | Pay runs: build, review, lock, retro | 301, 306, 308, 403, 405 | ✅ |
 | [WP-405](work-packages/WP-405-pay-inputs.md) | Pay inputs: commission sales, units, extras | — | ✅ |
-| [WP-406](work-packages/WP-406-exports.md) | Export profiles + pay-entry worksheet | 404 | ⬜ |
+| [WP-406](work-packages/WP-406-exports.md) | Export profiles + pay-entry worksheet | 404 | ✅ |
 | [WP-407](work-packages/WP-407-contractor-payments.md) | Contractor payments | — | ✅ |
-| [WP-408](work-packages/WP-408-year-end.md) | Year-end center + 1099-NEC export | 404, 407 | ⬜ |
+| [WP-408](work-packages/WP-408-year-end.md) | Year-end center + 1099-NEC export | 404, 407 | ✅ |
 | [WP-409](work-packages/WP-409-mcp-v04.md) | MCP tools v0.4 | 401–408 | ⬜ |
 | [WP-411](work-packages/WP-411-time-off.md) | Web: time off | 401, 402 | ✅ |
 | [WP-412](work-packages/WP-412-pay.md) | Web: pay runs, inputs, exports, contractor payments, year-end | 404–408 | ⬜ |
@@ -130,7 +131,7 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-503](work-packages/WP-503-cases.md) | HR cases | — | ✅ |
 | [WP-504](work-packages/WP-504-training.md) | Training + certifications | — | ✅ |
 | [WP-505](work-packages/WP-505-offboarding.md) | Offboarding | — | ✅ |
-| [WP-506](work-packages/WP-506-reports.md) | Reports + audit export | 404 | ⬜ |
+| [WP-506](work-packages/WP-506-reports.md) | Reports + audit export | 404 | ✅ |
 | [WP-507](work-packages/WP-507-compliance.md) | Compliance dashboard | 211, 504 | ✅ |
 | [WP-508](work-packages/WP-508-terminology.md) | Terminology + starter kits | — | ✅ |
 | [WP-509](work-packages/WP-509-scopes.md) | Scoped permissions (PLT-2) | last | ⬜ |
@@ -138,4 +139,4 @@ Design: [v0.3-v0.5-design.md](v0.3-v0.5-design.md). Work packages start as soon 
 | [WP-511](work-packages/WP-511-people.md) | Web: people management | 501–505 | ✅ |
 | [WP-512](work-packages/WP-512-reports.md) | Web: reports, compliance, terminology | 506–508 | ⬜ |
 | [WP-513](work-packages/WP-513-portal-v05.md) | Portal: feedback, goals, training, cases, offboarding | 501–505 | ✅ |
-| [WP-514](work-packages/WP-514-people-api-gaps.md) | API gaps for the people pages: case parties, case assignees, worker training items; wire them in | 511, 513 | ⬜ |
+| [WP-514](work-packages/WP-514-people-api-gaps.md) | API gaps for the people pages: case parties, case assignees, worker training items; wire them in | 511, 513 | ✅ |

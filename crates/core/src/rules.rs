@@ -674,6 +674,6 @@ mod tests {
     fn verify_lists_are_populated_for_states() {
         assert!(!FL.verify.is_empty());
         assert!(!GA.verify.is_empty());
-        assert!(FEDERAL.verify.is_empty());
+        assert!(!FEDERAL.verify.is_empty());
     }
 }
