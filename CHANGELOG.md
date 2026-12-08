@@ -10,6 +10,9 @@ Each entry names the work package (WP) that delivered it; specs are in
 
 ## [Unreleased]
 
+### Changed
+- README: step-by-step local build and test instructions for macOS, Linux and Windows, including Rust, Node and pnpm setup.
+
 ### Security
 - Upgraded the JSON parser (`serde_json` 1.0.154 to 1.0.157) to fix RUSTSEC-2026-0649 and RUSTSEC-2026-0650, which affect parsing of untrusted JSON; the dependency audit in CI passes again.
 
