@@ -10,6 +10,9 @@ Each entry names the work package (WP) that delivered it; specs are in
 
 ## [Unreleased]
 
+### Changed
+- Web: refreshed design system. Neutral palette with a single blue accent (one set of tokens to rebrand), automatic dark mode, a grouped sidebar with icons that collapses into a menu on phones, status badges, empty states, side-panel forms instead of always-open forms under each table, tabs on detail pages, and documented UI conventions in `docs/engineering/README.md`. Workers is now the landing page.
+
 ### Security
 - Upgraded the JSON parser (`serde_json` 1.0.154 to 1.0.157) to fix RUSTSEC-2026-0649 and RUSTSEC-2026-0650, which affect parsing of untrusted JSON; the dependency audit in CI passes again.
 

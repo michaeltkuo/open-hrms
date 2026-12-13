@@ -83,6 +83,32 @@ the pattern to copy. Read these four files before writing a new domain area:
 - `cargo fmt`; no `unwrap()` outside tests; doc comment on every public item that isn't obvious.
 - No new crates without the spec allowing them.
 
+## UI conventions (apps/web)
+
+The design system is `apps/web/src/styles.css` (tokens and component classes) plus the
+components in `apps/web/src/components/ui.tsx`. Use them; don't write one-off CSS or inline
+`style={{…}}`, and never hard-code a color: use a token (`var(--text-2)`, `var(--danger)`, …)
+so light and dark mode both work. Rebranding means changing the `--accent-*` tokens only.
+
+Page shape:
+
+- **List pages**: `PageHeader` (title, one-line `description`, primary `Button` with an
+  icon in `action`) → `FilterBar` (`SearchInput` first, then `Field`s with selects) →
+  `Table`. Create/edit forms live in a `Drawer` opened by the header button or a row's
+  Edit link, not inline under the table. Reference: `EmployersPage.tsx`, `WorkersPage.tsx`.
+- **Detail pages**: `PageHeader` with `back`, a summary `Section` (`DescriptionList
+  layout="grid"`, `StatusBadge`), then `Tabs` instead of a long stack of cards.
+- **Statuses** render as `<StatusBadge status={x.status} />` (tone comes from
+  `statusTone`); labels use `humanize()`. Badges always carry text, never color alone.
+- **Messages**: `Alert` (`tone` success / warning / danger / info) and `ErrorBanner`.
+  Empty lists use `EmptyState` (the `Table` `empty` prop does this for you).
+- **Buttons**: a bare `<button>` is primary. Use `Button variant="secondary" | "ghost" |
+  "danger"`, `className="link"` for inline text actions, and at most one primary button
+  per form or header. Group form buttons in `<div className="form-actions">`.
+- **Copy**: one short sentence of help text at most. Prefer a clear label over a paragraph.
+- Icons come from `lucide-react` at 16px (14px in small buttons).
+- Sidebar entries go into the right group in `components/Layout.tsx` `NAV`.
+
 ## Work packages
 
 See [BACKLOG.md](BACKLOG.md). Each spec lists the exact files it owns. A work package

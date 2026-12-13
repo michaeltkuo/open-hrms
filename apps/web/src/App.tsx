@@ -85,7 +85,7 @@ function SignedIn() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route index element={<Navigate to="/employers" replace />} />
+        <Route index element={<Navigate to="/workers" replace />} />
         <Route path="/employers" element={<EmployersPage />} />
         <Route path="/locations" element={<LocationsPage />} />
         <Route path="/audit" element={<AuditPage />} />
