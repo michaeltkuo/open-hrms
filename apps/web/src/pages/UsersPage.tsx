@@ -13,7 +13,8 @@ import type {
   Worker,
   WorkLocation,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Alert, Button, Drawer, ErrorBanner, Field, PageHeader, Section, StatusBadge, Table, humanize } from "../components/ui";
 
 const ACCESS_ROLES: AccessRole[] = [
   "owner",
@@ -34,13 +35,19 @@ export function UsersPage() {
   const workers = useQuery({ queryKey: ["workers"], queryFn: () => get<Worker[]>("/workers") });
   const [form, setForm] = useState<NewUserAccount>(emptyForm);
   const [notice, setNotice] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const close = () => {
+    setForm(emptyForm);
+    setOpen(false);
+    create.reset();
+  };
   const me = useQuery({ queryKey: ["me"], queryFn: () => get<CurrentUser>("/me") });
   const isOwner = me.data?.roles.includes("owner") ?? false;
 
   const create = useMutation({
     mutationFn: () => post<UserAccount>("/users", form),
     onSuccess: () => {
-      setForm(emptyForm);
+      close();
       setNotice(null);
       qc.invalidateQueries({ queryKey: ["users"] });
     },
@@ -64,27 +71,30 @@ export function UsersPage() {
 
   return (
     <>
-      <PageHeader title="Users" />
-      <p className="muted">
-        Agent tokens are created by the owner from the API or the CLI, not on this page.
-      </p>
+      <PageHeader
+        title="Users"
+        description="Login accounts and roles. Agent tokens are created by the owner from the API or the CLI."
+        action={<Button icon={Plus} onClick={() => setOpen(true)}>Add user</Button>}
+      />
       <ErrorBanner error={users.error ?? invite.error} />
-      {notice && <div className="banner notice">{notice}</div>}
+      {notice && <Alert tone="success">{notice}</Alert>}
       <Table
         rows={users.data ?? []}
-        empty="No users yet. Add one below."
+        empty="No users yet."
         columns={[
           { header: "Name", cell: (u) => u.display_name },
           { header: "Email", cell: (u) => u.email },
-          { header: "Roles", cell: (u) => (u.roles.length > 0 ? u.roles.join(", ") : "—") },
+          { header: "Roles", cell: (u) => (u.roles.length > 0 ? u.roles.map(humanize).join(", ") : "—") },
           { header: "Worker", cell: (u) => workerName(u.worker_id) },
-          { header: "Status", cell: (u) => (u.active ? "Active" : "Inactive") },
+          { header: "Status", cell: (u) => <StatusBadge status={u.active ? "active" : "inactive"} /> },
           {
             header: "",
             cell: (u) => (
-              <button className="link" onClick={() => invite.mutate(u)} disabled={invite.isPending}>
-                Send invite
-              </button>
+              <div className="row-actions">
+                <button className="link" onClick={() => invite.mutate(u)} disabled={invite.isPending}>
+                  Send invite
+                </button>
+              </div>
             ),
           },
         ]}
@@ -92,14 +102,14 @@ export function UsersPage() {
 
       {isOwner && <ManagerScopes users={users.data ?? []} />}
 
+      <Drawer open={open} onClose={close} title="Add user">
       <form
-        className="card form"
+        className="form"
         onSubmit={(e) => {
           e.preventDefault();
           create.mutate();
         }}
       >
-        <h2>Add user</h2>
         {err && !err.fields.length && <ErrorBanner error={err} />}
         <Field label="Email" error={err?.field("email")}>
           <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
@@ -112,7 +122,7 @@ export function UsersPage() {
           {ACCESS_ROLES.map((r) => (
             <label key={r} className="field">
               <input type="checkbox" checked={form.roles.includes(r)} onChange={() => toggleRole(r)} />
-              <span>{r}</span>
+              <span>{humanize(r)}</span>
             </label>
           ))}
           {err?.field("roles") && <small className="error">{err.field("roles")}</small>}
@@ -127,10 +137,14 @@ export function UsersPage() {
             ))}
           </select>
         </Field>
-        <button type="submit" disabled={create.isPending}>
-          Add user
-        </button>
+        <div className="form-actions">
+          <button type="submit" disabled={create.isPending}>
+            Add user
+          </button>
+          <Button variant="secondary" onClick={close}>Cancel</Button>
+        </div>
       </form>
+      </Drawer>
     </>
   );
 }
@@ -187,9 +201,9 @@ function ManagerScopes({ users }: { users: UserAccount[] }) {
   });
 
   return (
-    <section className="card form">
-      <h2>Scope</h2>
+    <Section title="Manager scope" description="Managers see their reports plus these.">
       <ErrorBanner error={scopes.error ?? add.error ?? remove.error} />
+      <div className="toolbar">
       <Field label="Manager">
         <select
           value={userId}
@@ -206,6 +220,7 @@ function ManagerScopes({ users }: { users: UserAccount[] }) {
           ))}
         </select>
       </Field>
+      </div>
       {userId !== "" && (
         <>
           <Table
@@ -217,15 +232,17 @@ function ManagerScopes({ users }: { users: UserAccount[] }) {
               {
                 header: "",
                 cell: (s) => (
-                  <button className="link" onClick={() => remove.mutate(s.id)} disabled={remove.isPending}>
-                    Remove
-                  </button>
+                  <div className="row-actions">
+                    <button className="link danger" onClick={() => remove.mutate(s.id)} disabled={remove.isPending}>
+                      Remove
+                    </button>
+                  </div>
                 ),
               },
             ]}
           />
-          <p className="muted">Managers see their reports plus these.</p>
           <form
+            className="toolbar mt-4"
             onSubmit={(e) => {
               e.preventDefault();
               add.mutate();
@@ -262,6 +279,6 @@ function ManagerScopes({ users }: { users: UserAccount[] }) {
           </form>
         </>
       )}
-    </section>
+    </Section>
   );
 }

@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../lib/api";
 import type { BulkResult, PayPeriod, PaySchedule, Timesheet, TimesheetStatus, Uuid, Worker } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { Alert, Button, ErrorBanner, Field, FilterBar, PageHeader, StatusBadge, Table, humanize } from "../components/ui";
 import { workerName } from "./WorkersPage";
 import { can, fmtDay, useMe } from "./TimeEntriesPage";
 
@@ -76,12 +76,11 @@ export function TimesheetsPage() {
 
   return (
     <>
-      <PageHeader title="Timesheets" />
-      <div className="row">
+      <PageHeader title="Timesheets" description="Review submitted timesheets and approve them in bulk." />
+      <FilterBar>
         {canPayRead && (
           <>
-            <label className="field">
-              <span>Pay schedule</span>
+            <Field label="Pay schedule">
               <select
                 value={scheduleId}
                 onChange={(e) => {
@@ -94,56 +93,55 @@ export function TimesheetsPage() {
                   <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
-            </label>
-            <label className="field">
-              <span>Pay period</span>
+            </Field>
+            <Field label="Pay period">
               <select value={periodId} onChange={(e) => setPeriodId(e.target.value)} disabled={scheduleId === ""}>
                 <option value="">All periods</option>
                 {(periods.data ?? []).map((p) => (
                   <option key={p.id} value={p.id}>{periodLabel(p)}</option>
                 ))}
               </select>
-            </label>
+            </Field>
           </>
         )}
-        <label className="field">
-          <span>Status</span>
+        <Field label="Status">
           <select value={status} onChange={(e) => setStatus(e.target.value as TimesheetStatus | "")}>
             <option value="">All statuses</option>
             {STATUSES.map((s) => (
-              <option key={s} value={s}>{s}</option>
+              <option key={s} value={s}>{humanize(s)}</option>
             ))}
           </select>
-        </label>
-      </div>
+        </Field>
+        {canManage && (
+          <>
+            <span className="spacer" />
+            <Button
+              variant="ghost"
+              onClick={() => setSelected(new Set(submitted.map((t) => t.id)))}
+              disabled={submitted.length === 0}
+            >
+              Select all submitted
+            </Button>
+            <button disabled={selected.size === 0 || bulk.isPending} onClick={() => bulk.mutate([...selected])}>
+              Approve selected ({selected.size})
+            </button>
+          </>
+        )}
+      </FilterBar>
       {canPayRead && scheduleId !== "" && periods.data?.length === 0 && (
-        <p className="muted">No periods exist yet for this schedule. Generate them on the Pay schedules page.</p>
+        <Alert tone="info">No periods exist yet for this schedule. Generate them on the Pay schedules page.</Alert>
       )}
 
       <ErrorBanner error={schedules.error ?? periods.error ?? timesheets.error ?? bulk.error} />
       {results && (
-        <div className={failed.length > 0 ? "banner error" : "banner ok"}>
+        <Alert tone={failed.length > 0 ? "danger" : "success"}>
           Approved {results.length - failed.length} of {results.length}.
           {failed.length > 0 && (
             <>
               {" "}Not approved: {failed.map((f) => f.error ?? f.id).join("; ")}
             </>
           )}
-        </div>
-      )}
-
-      {canManage && (
-        <div className="row">
-          <button
-            disabled={selected.size === 0 || bulk.isPending}
-            onClick={() => bulk.mutate([...selected])}
-          >
-            Approve selected ({selected.size})
-          </button>
-          <button className="link" onClick={() => setSelected(new Set(submitted.map((t) => t.id)))} disabled={submitted.length === 0}>
-            Select all submitted
-          </button>
-        </div>
+        </Alert>
       )}
 
       {timesheets.isLoading ? (
@@ -154,18 +152,27 @@ export function TimesheetsPage() {
           empty="No timesheets match these filters."
           columns={[
             {
-              header: "Select",
+              header: <span className="sr-only">Select</span>,
+              key: "select",
               cell: (t) =>
                 canManage && t.status === "submitted" ? (
                   <input type="checkbox" checked={selected.has(t.id)} onChange={() => toggle(t.id)} aria-label="Select timesheet" />
                 ) : null,
             },
             { header: "Worker", cell: (t) => nameOf(t.worker_id) },
-            { header: "Status", cell: (t) => t.status },
+            { header: "Status", cell: (t) => <StatusBadge status={t.status} /> },
             { header: "Submitted", cell: (t) => (t.submitted_at ? new Date(t.submitted_at).toLocaleDateString() : "—") },
             { header: "Approved", cell: (t) => (t.approved_at ? new Date(t.approved_at).toLocaleDateString() : "—") },
-            { header: "Comments", cell: (t) => t.comments.length },
-            { header: "Open", cell: (t) => <Link to={`/timesheets/${t.worker_id}/${t.pay_period_id}`}>Open</Link> },
+            { header: "Comments", align: "right", cell: (t) => t.comments.length },
+            {
+              header: "",
+              key: "open",
+              cell: (t) => (
+                <div className="row-actions">
+                  <Link to={`/timesheets/${t.worker_id}/${t.pay_period_id}`}>Open</Link>
+                </div>
+              ),
+            },
           ]}
         />
       )}

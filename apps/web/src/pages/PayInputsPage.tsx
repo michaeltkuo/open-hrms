@@ -5,7 +5,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, post } from "../lib/api";
 import type { CommissionBase, PayInput, PayInputKind, PayInputStatus, Worker } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, FilterBar, PageHeader, StatusBadge, Table } from "../components/ui";
 import { can, fmtDay, fmtMoney, isoDay, useMe } from "./TimeEntriesPage";
 import { workerName } from "./WorkersPage";
 import { dollarsToCents, labelOf } from "./PayRunsPage";
@@ -119,6 +120,7 @@ export function PayInputsPage() {
   const [status, setStatus] = useState<PayInputStatus | "">("submitted");
   const [form, setForm] = useState<InputForm>(emptyForm);
   const [formError, setFormError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
 
   const workers = useQuery({ queryKey: ["workers"], queryFn: () => get<Worker[]>("/workers"), enabled: canRead || canManage });
   const inputs = useQuery({
@@ -139,6 +141,7 @@ export function PayInputsPage() {
     onSuccess: () => {
       setForm(emptyForm());
       setFormError(null);
+      setOpen(false);
       qc.invalidateQueries({ queryKey: ["pay-inputs"] });
     },
   });
@@ -163,26 +166,36 @@ export function PayInputsPage() {
     add.mutate(built.body);
   };
 
+  const closeDrawer = () => {
+    setOpen(false);
+    setForm(emptyForm());
+    setFormError(null);
+    add.reset();
+  };
+
   const set = <K extends keyof InputForm>(key: K, value: InputForm[K]) => setForm((f) => ({ ...f, [key]: value }));
   const err = add.error instanceof ApiError ? add.error : null;
   const kind = form.kind;
 
   return (
     <>
-      <PageHeader title="Pay inputs" />
+      <PageHeader
+        title="Pay inputs"
+        description="Commissions, units, bonuses, reimbursements and adjustments for payroll."
+        action={canManage ? <Button icon={Plus} onClick={() => setOpen(true)}>Add pay input</Button> : undefined}
+      />
       <ErrorBanner error={inputs.error ?? decide.error ?? workers.error} />
 
       {canRead && (
-        <div className="row">
-          <label className="field">
-            <span>Status</span>
+        <FilterBar>
+          <Field label="Status">
             <select value={status} onChange={(e) => setStatus(e.target.value as PayInputStatus | "")}>
               {STATUS_FILTERS.map((s) => (
                 <option key={s || "all"} value={s}>{s === "" ? "All statuses" : labelOf(s)}</option>
               ))}
             </select>
-          </label>
-        </div>
+          </Field>
+        </FilterBar>
       )}
 
       {inputs.isLoading ? (
@@ -195,21 +208,22 @@ export function PayInputsPage() {
             { header: "Date", cell: (p) => fmtDay(p.date) },
             { header: "Worker", cell: (p) => nameOf(p.worker_id) },
             { header: "Kind", cell: (p) => describeKind(p.kind) },
-            { header: "Amount", cell: (p) => amountOf(p) },
+            { header: "Amount", align: "right", cell: (p) => amountOf(p) },
             { header: "Note", cell: (p) => p.note ?? "—" },
-            { header: "Status", cell: (p) => labelOf(p.status) },
+            { header: "Status", cell: (p) => <StatusBadge status={p.status} /> },
             {
               header: "",
+              key: "actions",
               cell: (p) =>
                 canManage && p.status === "submitted" ? (
-                  <span className="row-actions">
+                  <div className="row-actions">
                     <button className="link" onClick={() => decide.mutate({ id: p.id, decision: "approve" })} disabled={decide.isPending}>
                       Approve
                     </button>
-                    <button className="link" onClick={() => decide.mutate({ id: p.id, decision: "reject" })} disabled={decide.isPending}>
+                    <button className="link danger" onClick={() => decide.mutate({ id: p.id, decision: "reject" })} disabled={decide.isPending}>
                       Reject
                     </button>
-                  </span>
+                  </div>
                 ) : null,
             },
           ]}
@@ -217,14 +231,14 @@ export function PayInputsPage() {
       )}
 
       {canManage && (
+        <Drawer open={open} onClose={closeDrawer} title="Add pay input">
         <form
-          className="card form"
+          className="form"
           onSubmit={(e) => {
             e.preventDefault();
             submit();
           }}
         >
-          <h2>Add pay input</h2>
           {(formError || (err && !err.fields.length)) && <ErrorBanner error={formError ?? err} />}
           <div className="row">
             <Field label="Worker" error={err?.field("worker_id")}>
@@ -276,12 +290,10 @@ export function PayInputsPage() {
           )}
 
           {kind === "bonus" && (
-            <Field label="Discretionary">
-              <span className="field check">
-                <input type="checkbox" checked={form.discretionary} onChange={(e) => set("discretionary", e.target.checked)} />
-                <small>A discretionary bonus needs a note.</small>
-              </span>
-            </Field>
+            <label className="field check">
+              <input type="checkbox" checked={form.discretionary} onChange={(e) => set("discretionary", e.target.checked)} />
+              <span>Discretionary (needs a note)</span>
+            </label>
           )}
 
           {kind === "reimbursement" && (
@@ -299,10 +311,14 @@ export function PayInputsPage() {
           <Field label={kind === "adjustment" ? "Note (required)" : "Note"} error={err?.field("note")}>
             <input value={form.note} onChange={(e) => set("note", e.target.value)} />
           </Field>
-          <button type="submit" disabled={add.isPending || form.workerId === ""}>
-            Add input
-          </button>
+          <div className="form-actions">
+            <button type="submit" disabled={add.isPending || form.workerId === ""}>
+              Add input
+            </button>
+            <Button variant="secondary" onClick={closeDrawer}>Cancel</Button>
+          </div>
         </form>
+        </Drawer>
       )}
     </>
   );

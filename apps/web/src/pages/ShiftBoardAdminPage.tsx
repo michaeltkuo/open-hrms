@@ -14,17 +14,11 @@ import type {
   Worker,
   WorkLocation,
 } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { Alert, ErrorBanner, PageHeader, StatusBadge, Table, Tabs } from "../components/ui";
 import { canReadSchedule, canWriteSchedule, errorMessage, rangeInZone } from "../components/ShiftForm";
 import { workerName } from "./WorkersPage";
 
 type Tab = "requests" | "swaps" | "drops";
-
-const TABS: { value: Tab; label: string }[] = [
-  { value: "requests", label: "Requests" },
-  { value: "swaps", label: "Swaps" },
-  { value: "drops", label: "Open drops" },
-];
 
 export function ShiftBoardAdminPage() {
   const qc = useQueryClient();
@@ -101,44 +95,36 @@ export function ShiftBoardAdminPage() {
 
   const actions = (path: string, labels: [string, string]) =>
     canWrite && (
-      <>
+      <div className="row-actions">
         <button className="link" onClick={() => decide.mutate({ path: `${path}/approve` })} disabled={decide.isPending}>
           {labels[0]}
         </button>
         {labels[1] && (
-          <>
-            {" "}
-            <button className="link" onClick={() => decide.mutate({ path: `${path}/decline` })} disabled={decide.isPending}>
-              {labels[1]}
-            </button>
-          </>
+          <button className="link" onClick={() => decide.mutate({ path: `${path}/decline` })} disabled={decide.isPending}>
+            {labels[1]}
+          </button>
         )}
-      </>
+      </div>
     );
 
   const error = me.error ?? requests.error ?? swaps.error ?? drops.error ?? shifts.error ?? workers.error ?? decide.error;
 
   return (
     <>
-      <PageHeader title="Shift board" />
+      <PageHeader title="Shift board" description="Approve shift requests and swaps, and track open drops." />
       <ErrorBanner error={error ? errorMessage(error) : null} />
-      {me.data && !canRead && <p className="muted">Your role cannot view shift requests or swaps.</p>}
+      {me.data && !canRead && <Alert tone="warning">Your role cannot view shift requests or swaps.</Alert>}
 
-      <nav className="tabs" aria-label="Shift board sections">
-        {TABS.map((t) => (
-          <button
-            key={t.value}
-            className={tab === t.value ? "tab active" : "tab"}
-            aria-pressed={tab === t.value}
-            onClick={() => setTab(t.value)}
-          >
-            {t.label}
-            {t.value === "requests" && requests.data ? ` (${requests.data.length})` : ""}
-            {t.value === "swaps" && swaps.data ? ` (${swaps.data.length})` : ""}
-            {t.value === "drops" && drops.data ? ` (${drops.data.length})` : ""}
-          </button>
-        ))}
-      </nav>
+      <Tabs<Tab>
+        label="Shift board sections"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "requests", label: "Requests", count: requests.data?.length },
+          { key: "swaps", label: "Swaps", count: swaps.data?.length },
+          { key: "drops", label: "Open drops", count: drops.data?.length },
+        ]}
+      />
 
       {tab === "requests" && (
         <Table<ShiftRequest>
@@ -178,7 +164,7 @@ export function ShiftBoardAdminPage() {
                 </>
               ),
             },
-            { header: "Status", cell: (s) => s.status },
+            { header: "Status", cell: (s) => <StatusBadge status={s.status} /> },
             { header: "", cell: (s) => actions(`/shift-swaps/${s.id}`, ["Approve", ""]) },
           ]}
         />

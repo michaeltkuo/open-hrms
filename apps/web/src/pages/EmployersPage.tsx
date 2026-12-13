@@ -2,12 +2,16 @@
  * REFERENCE PAGE (WP-000). Copy this shape for new list + create pages:
  * useQuery for the list, a create form with useMutation, field errors from ApiError.
  * WP-115 adds an Edit button per row: the same form, pre-filled, saved with PATCH (changed fields only).
+ *
+ * Layout pattern: PageHeader with an "Add" button, the table, and the create/edit form
+ * in a Drawer (side panel) that opens on demand. Statuses render as StatusBadge.
  */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, patch, post } from "../lib/api";
 import type { Address, LegalEmployer, UpdateLegalEmployer } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table, US_STATES } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, PageHeader, StatusBadge, Table, US_STATES } from "../components/ui";
 
 const emptyAddress: Address = { line1: "", line2: "", city: "", state: "FL", postal_code: "" };
 const emptyForm = { name: "", ein: "", address: emptyAddress };
@@ -31,20 +35,30 @@ export function EmployersPage() {
   const list = useQuery({ queryKey: ["legal-employers"], queryFn: () => get<LegalEmployer[]>("/legal-employers") });
   const [form, setForm] = useState<Form>(emptyForm);
   const [editing, setEditing] = useState<LegalEmployer | null>(null);
+  const [open, setOpen] = useState(false);
 
   const cancelEdit = () => {
     setEditing(null);
     setForm(emptyForm);
+    setOpen(false);
+    create.reset();
+    update.reset();
+  };
+  const startNew = () => {
+    setEditing(null);
+    setForm(emptyForm);
+    setOpen(true);
   };
   const startEdit = (e: LegalEmployer) => {
     setEditing(e);
     setForm(formFrom(e));
+    setOpen(true);
   };
 
   const create = useMutation({
     mutationFn: () => post<LegalEmployer>("/legal-employers", { ...form, ein: form.ein || null }),
     onSuccess: () => {
-      setForm(emptyForm);
+      cancelEdit();
       qc.invalidateQueries({ queryKey: ["legal-employers"] });
     },
   });
@@ -69,37 +83,41 @@ export function EmployersPage() {
 
   return (
     <>
-      <PageHeader title="Legal employers" />
+      <PageHeader
+        title="Legal employers"
+        description="The companies that employ your people."
+        action={<Button icon={Plus} onClick={startNew}>Add employer</Button>}
+      />
       <ErrorBanner error={list.error ?? toggle.error} />
       <Table
         rows={list.data ?? []}
-        empty="No legal employers yet. Add the company that employs people below."
+        empty="No legal employers yet. Add the company that employs your people."
         columns={[
           { header: "Name", cell: (e) => e.name },
           { header: "EIN", cell: (e) => e.ein ?? "—" },
           { header: "State", cell: (e) => e.address.state },
-          { header: "Status", cell: (e) => (e.active ? "Active" : "Inactive") },
+          { header: "Status", cell: (e) => <StatusBadge status={e.active ? "active" : "inactive"} /> },
           {
             header: "",
             cell: (e) => (
-              <>
-                <button className="link" onClick={() => startEdit(e)}>Edit</button>{" "}
+              <div className="row-actions">
+                <button className="link" onClick={() => startEdit(e)}>Edit</button>
                 <button className="link" onClick={() => toggle.mutate(e)}>{e.active ? "Deactivate" : "Activate"}</button>
-              </>
+              </div>
             ),
           },
         ]}
       />
 
+      <Drawer open={open} onClose={cancelEdit} title={editing ? `Edit ${editing.name}` : "Add legal employer"}>
       <form
-        className="card form"
+        className="form"
         onSubmit={(e) => {
           e.preventDefault();
           if (editing) update.mutate(editing);
           else create.mutate();
         }}
       >
-        <h2>{editing ? `Edit ${editing.name}` : "Add legal employer"}</h2>
         {err && !err.fields.length && <ErrorBanner error={err} />}
         <Field label="Legal name" error={err?.field("name")}>
           <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -123,11 +141,14 @@ export function EmployersPage() {
             <input value={form.address.postal_code} onChange={(e) => setAddr("postal_code", e.target.value)} />
           </Field>
         </div>
-        <button type="submit" disabled={create.isPending || update.isPending}>
-          {editing ? "Save changes" : "Add employer"}
-        </button>
-        {editing && <button type="button" className="link" onClick={cancelEdit}>Cancel</button>}
+        <div className="form-actions">
+          <button type="submit" disabled={create.isPending || update.isPending}>
+            {editing ? "Save changes" : "Add employer"}
+          </button>
+          <Button variant="secondary" onClick={cancelEdit}>Cancel</Button>
+        </div>
       </form>
+      </Drawer>
     </>
   );
 }

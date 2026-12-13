@@ -5,7 +5,8 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../lib/api";
 import type { AccountUser, Event, JobRole, NewEvent, Shift, ShiftView, Uuid, WorkLocation } from "../lib/types";
-import { ErrorBanner, Field, PageHeader } from "../components/ui";
+import { CalendarPlus, ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, FilterBar, PageHeader, StatusBadge } from "../components/ui";
 import {
   ShiftForm,
   canWriteSchedule,
@@ -48,7 +49,7 @@ const fieldError = (error: unknown, name: string): string | undefined => {
   return undefined;
 };
 
-/** Inline form to create an event. */
+/** Form to create an event, shown in a Drawer. */
 function EventForm({ locations, defaultDate, onDone }: { locations: WorkLocation[]; defaultDate: string; onDone: () => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState("");
@@ -67,7 +68,7 @@ function EventForm({ locations, defaultDate, onDone }: { locations: WorkLocation
 
   return (
     <form
-      className="card form"
+      className="form"
       onSubmit={(e) => {
         e.preventDefault();
         create.mutate({
@@ -79,7 +80,6 @@ function EventForm({ locations, defaultDate, onDone }: { locations: WorkLocation
         });
       }}
     >
-      <h2>New event</h2>
       <ErrorBanner error={create.error} />
       <Field label="Name" error={fieldError(create.error, "name")}>
         <input value={name} onChange={(e) => setName(e.target.value)} required />
@@ -105,13 +105,13 @@ function EventForm({ locations, defaultDate, onDone }: { locations: WorkLocation
       <Field label="Notes" error={fieldError(create.error, "notes")}>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} />
       </Field>
-      <div className="row actions">
+      <div className="form-actions">
         <button type="submit" disabled={create.isPending}>
           {create.isPending ? "Saving…" : "Create event"}
         </button>
-        <button type="button" className="link" onClick={onDone}>
+        <Button variant="secondary" onClick={onDone}>
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -185,30 +185,30 @@ export function SchedulePage() {
     <>
       <PageHeader
         title="Schedule"
+        description="Events and shifts for the week."
         action={
           canWrite && (
-            <div className="row actions">
-              <button className="link" onClick={() => setOpenForm(openForm === "event" ? null : "event")}>
+            <>
+              <Button variant="secondary" icon={CalendarPlus} onClick={() => setOpenForm("event")}>
                 New event
-              </button>
-              <button onClick={() => setOpenForm(openForm === "shift" ? null : "shift")}>New shift</button>
-            </div>
+              </Button>
+              <Button icon={Plus} onClick={() => setOpenForm("shift")}>
+                New shift
+              </Button>
+            </>
           )
         }
       />
-      <div className="toolbar">
-        <button className="link" onClick={() => setWeekStart(addDays(weekStart, -7))}>
-          ‹ Prev
-        </button>
-        <button className="link" onClick={() => setWeekStart(startOfWeek(todayYmd()))}>
-          Today
-        </button>
-        <button className="link" onClick={() => setWeekStart(addDays(weekStart, 7))}>
-          Next ›
-        </button>
-        <strong>{weekLabel}</strong>
-        <label className="field">
-          <span>Location</span>
+      <FilterBar>
+        <div className="inline">
+          <Button variant="secondary" size="sm" icon={ChevronLeft} aria-label="Previous week" onClick={() => setWeekStart(addDays(weekStart, -7))} />
+          <Button variant="secondary" size="sm" onClick={() => setWeekStart(startOfWeek(todayYmd()))}>
+            Today
+          </Button>
+          <Button variant="secondary" size="sm" icon={ChevronRight} aria-label="Next week" onClick={() => setWeekStart(addDays(weekStart, 7))} />
+          <strong>{weekLabel}</strong>
+        </div>
+        <Field label="Location">
           <select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
             <option value="">All locations</option>
             {(locations.data ?? []).map((l) => (
@@ -217,9 +217,8 @@ export function SchedulePage() {
               </option>
             ))}
           </select>
-        </label>
-        <label className="field">
-          <span>Role</span>
+        </Field>
+        <Field label="Role">
           <select value={roleId} onChange={(e) => setRoleId(e.target.value)}>
             <option value="">All roles</option>
             {(roles.data ?? []).map((r) => (
@@ -228,20 +227,23 @@ export function SchedulePage() {
               </option>
             ))}
           </select>
-        </label>
+        </Field>
         {canWrite && selectedDrafts.length > 0 && (
-          <button onClick={() => publish.mutate(selectedDrafts)} disabled={publish.isPending}>
-            Publish selected ({selectedDrafts.length})
-          </button>
+          <>
+            <span className="spacer" />
+            <button onClick={() => publish.mutate(selectedDrafts)} disabled={publish.isPending}>
+              Publish selected ({selectedDrafts.length})
+            </button>
+          </>
         )}
-      </div>
+      </FilterBar>
 
       <ErrorBanner error={me.error ?? locations.error ?? roles.error ?? events.error ?? shifts.error ?? publish.error} />
 
-      {openForm === "event" && canWrite && (
+      <Drawer open={openForm === "event" && canWrite} onClose={() => setOpenForm(null)} title="New event">
         <EventForm locations={locations.data ?? []} defaultDate={from} onDone={() => setOpenForm(null)} />
-      )}
-      {openForm === "shift" && canWrite && (
+      </Drawer>
+      <Drawer open={openForm === "shift" && canWrite} onClose={() => setOpenForm(null)} title="New shift" wide>
         <ShiftForm
           locations={locations.data ?? []}
           roles={roles.data ?? []}
@@ -250,7 +252,7 @@ export function SchedulePage() {
           onSaved={() => setOpenForm(null)}
           onCancel={() => setOpenForm(null)}
         />
-      )}
+      </Drawer>
 
       <div className="week">
         {days.map((day) => (
@@ -276,8 +278,9 @@ export function SchedulePage() {
                   <small className="muted">{locationName(s.location_id)}</small>
                   <div>{rangeInZone(s.starts_at, s.ends_at, tzOf(s.location_id))}</div>
                   <small className="muted">
-                    {s.assigned.length}/{s.headcount} filled · {shiftNetHours(s)} net · {s.status}
-                  </small>
+                    {s.assigned.length}/{s.headcount} filled · {shiftNetHours(s)} net
+                  </small>{" "}
+                  <StatusBadge status={s.status} />
                   {s.event_id && (
                     <div>
                       <Link to={`/events/${s.event_id}`}>Event</Link>

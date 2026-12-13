@@ -5,7 +5,8 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { get, getToken } from "../lib/api";
 import type { AccessRole, ReportCell, ReportTable, Worker } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { Download } from "lucide-react";
+import { Alert, Button, ErrorBanner, Field, FilterBar, PageHeader, Section, Table, Tabs, humanize } from "../components/ui";
 import { workerName } from "./WorkersPage";
 import { fmtHours, fmtMoney, useMe } from "./TimeEntriesPage";
 
@@ -71,7 +72,7 @@ async function saveFile(path: string, filename: string): Promise<void> {
 }
 
 /** Column header: drops the `_cents` suffix and turns underscores into spaces. Minutes columns are shown as hours. */
-const headerOf = (name: string) => name.replace(/_cents$/, "").replace(/minutes$/, "hours").replace(/_/g, " ");
+const headerOf = (name: string) => humanize(name.replace(/_cents$/, "").replace(/minutes$/, "hours"));
 
 /** One report cell. Cents show as money, minutes as hours with two decimals, other numbers as written. */
 function formatCell(name: string, v: ReportCell): string {
@@ -95,6 +96,7 @@ export function ReportsPage() {
   const [workerId, setWorkerId] = useState("");
   const [auditFrom, setAuditFrom] = useState(from);
   const [auditTo, setAuditTo] = useState(to);
+  const [view, setView] = useState<"report" | "audit">("report");
 
   const def = REPORTS.find((r) => r.name === reportName) ?? REPORTS[0];
   const params = reportParams(def, from, to, groupBy);
@@ -135,93 +137,106 @@ export function ReportsPage() {
 
   if (me.isLoading) return <p className="muted">Loading…</p>;
 
+  const auditSection = canAudit && (
+    <Section title="Audit export" description="One worker's audit trail for a date range, downloaded as JSON.">
+      <ErrorBanner error={workers.error ?? audit.error} />
+      <FilterBar>
+        <Field label="Worker">
+          <select value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
+            <option value="">Choose a worker</option>
+            {(workers.data ?? []).map((w) => (
+              <option key={w.id} value={w.id}>{workerName(w)}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="From">
+          <input type="date" value={auditFrom} onChange={(e) => setAuditFrom(e.target.value)} />
+        </Field>
+        <Field label="To">
+          <input type="date" value={auditTo} onChange={(e) => setAuditTo(e.target.value)} />
+        </Field>
+        <Button
+          icon={Download}
+          onClick={() => audit.mutate()}
+          disabled={workerId === "" || auditFrom === "" || auditTo === "" || audit.isPending}
+        >
+          Download audit export
+        </Button>
+      </FilterBar>
+    </Section>
+  );
+
+  const tabKey = view === "audit" ? "audit" : def.name;
+
   return (
     <>
-      <PageHeader title="Reports" />
-      {!canRun && <p className="muted">Your role cannot run reports.</p>}
+      <PageHeader title="Reports" description="Run a report over a date range, or download it as CSV." />
+      {!canRun && <Alert tone="info">Your role cannot run reports.</Alert>}
 
       {canRun && (
         <>
-          <div className="row">
-            <label className="field">
-              <span>Report</span>
-              <select value={def.name} onChange={(e) => setReportName(e.target.value)}>
-                {REPORTS.map((r) => (
-                  <option key={r.name} value={r.name}>{r.label}</option>
-                ))}
-              </select>
-            </label>
-            {def.dates === "range" && (
-              <label className="field">
-                <span>From</span>
-                <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-              </label>
-            )}
-            <label className="field">
-              <span>{def.dates === "as_of" ? "As of (blank for today)" : def.dates === "through" ? "Through" : "To"}</span>
-              <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-            </label>
-            {def.groupable && (
-              <label className="field">
-                <span>Group by</span>
-                <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
-                  {GROUPS.map((g) => (
-                    <option key={g} value={g}>{g}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
+          <Tabs
+            label="Reports"
+            value={tabKey}
+            onChange={(k) => {
+              if (k === "audit") setView("audit");
+              else {
+                setReportName(k);
+                setView("report");
+              }
+            }}
+            tabs={[
+              ...REPORTS.map((r) => ({ key: r.name, label: r.label })),
+              ...(canAudit ? [{ key: "audit", label: "Audit export" }] : []),
+            ]}
+          />
 
-          {!ready && <p className="muted">Choose the dates to run this report.</p>}
-          <ErrorBanner error={table.error ?? csv.error} />
+          {view === "report" && (
+            <Section
+              title={def.label}
+              action={
+                <Button variant="secondary" icon={Download} onClick={() => csv.mutate()} disabled={!ready || csv.isPending}>
+                  Download CSV
+                </Button>
+              }
+            >
+              <FilterBar>
+                {def.dates === "range" && (
+                  <Field label="From">
+                    <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+                  </Field>
+                )}
+                <Field
+                  label={def.dates === "as_of" ? "As of" : def.dates === "through" ? "Through" : "To"}
+                  hint={def.dates === "as_of" ? "Blank for today." : undefined}
+                >
+                  <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+                </Field>
+                {def.groupable && (
+                  <Field label="Group by">
+                    <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
+                      {GROUPS.map((g) => (
+                        <option key={g} value={g}>{humanize(g)}</option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+              </FilterBar>
 
-          <div className="row">
-            <button onClick={() => csv.mutate()} disabled={!ready || csv.isPending}>
-              Download CSV
-            </button>
-          </div>
+              {!ready && <Alert tone="info">Choose the dates to run this report.</Alert>}
+              <ErrorBanner error={table.error ?? csv.error} />
 
-          {table.isLoading && ready ? (
-            <p className="muted">Loading…</p>
-          ) : table.data ? (
-            <ReportTableView table={table.data} columns={shownColumns(table.data)} />
-          ) : null}
+              {table.isLoading && ready ? (
+                <p className="muted">Loading…</p>
+              ) : table.data ? (
+                <ReportTableView table={table.data} columns={shownColumns(table.data)} />
+              ) : null}
+            </Section>
+          )}
+          {view === "audit" && auditSection}
         </>
       )}
-
-      {canAudit && (
-        <section className="card">
-          <h2>Audit export</h2>
-          <p className="muted">One worker's audit trail for a date range, downloaded as JSON.</p>
-          <ErrorBanner error={workers.error ?? audit.error} />
-          <div className="row">
-            <label className="field">
-              <span>Worker</span>
-              <select value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
-                <option value="">Choose a worker</option>
-                {(workers.data ?? []).map((w) => (
-                  <option key={w.id} value={w.id}>{workerName(w)}</option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span>From</span>
-              <input type="date" value={auditFrom} onChange={(e) => setAuditFrom(e.target.value)} />
-            </label>
-            <label className="field">
-              <span>To</span>
-              <input type="date" value={auditTo} onChange={(e) => setAuditTo(e.target.value)} />
-            </label>
-            <button
-              onClick={() => audit.mutate()}
-              disabled={workerId === "" || auditFrom === "" || auditTo === "" || audit.isPending}
-            >
-              Download audit export
-            </button>
-          </div>
-        </section>
-      )}
+      {!canRun && auditSection}
     </>
   );
 }
@@ -234,6 +249,8 @@ function ReportTableView({ table, columns }: { table: ReportTable; columns: { na
       empty="No rows for these dates."
       columns={columns.map((c) => ({
         header: headerOf(c.name),
+        key: c.name,
+        align: table.rows.some((r) => typeof r[c.index] === "number") ? ("right" as const) : undefined,
         cell: (row: ReportCell[]) => formatCell(c.name, row[c.index] ?? null),
       }))}
     />

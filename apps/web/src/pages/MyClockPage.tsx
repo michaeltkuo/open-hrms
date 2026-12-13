@@ -3,13 +3,23 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, post } from "../lib/api";
 import type { EntryView, JobRoleRef, MyShift, SessionUser, TimeEntry, Uuid } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Coffee, LogIn, LogOut, Play, UserX } from "lucide-react";
+import {
+  Alert,
+  Button,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  PageHeader,
+  Section,
+  StatusBadge,
+  Table,
+} from "../components/ui";
 
 const localDate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const hours = (minutes: number | null) => (minutes === null ? "Open" : (minutes / 60).toFixed(2));
-const words = (s: string) => s.replace(/_/g, " ");
 
 /** H:MM:SS for a duration in milliseconds. */
 function clockText(ms: number): string {
@@ -48,7 +58,7 @@ export function MyClockPage() {
 
   const entry = clock.data ?? null;
   const running = entry !== null && entry.clock_out === null;
-  const openBreak = running ? entry.breaks.find((b) => b.end === null) ?? null : null;
+  const openBreak = running ? (entry.breaks.find((b) => b.end === null) ?? null) : null;
 
   useEffect(() => {
     if (!running) return;
@@ -64,17 +74,20 @@ export function MyClockPage() {
     },
   });
 
-  const pickedShift: MyShift | null = shiftId ? shifts.data?.find((s) => s.id === shiftId) ?? null : null;
+  const pickedShift: MyShift | null = shiftId ? (shifts.data?.find((s) => s.id === shiftId) ?? null) : null;
   const roleId: Uuid = pickedShift ? pickedShift.role_id : roleChoice;
   const canClockIn = !running && roleId !== "" && workerId !== null;
 
   const clockIn = () => {
-    act.mutate({ path: "/me/clock/in", body: { role_id: roleId, shift_id: shiftId || null } }, {
-      onSuccess: () => {
-        setShiftId("");
-        setRoleChoice("");
+    act.mutate(
+      { path: "/me/clock/in", body: { role_id: roleId, shift_id: shiftId || null } },
+      {
+        onSuccess: () => {
+          setShiftId("");
+          setRoleChoice("");
+        },
       },
-    });
+    );
   };
 
   const elapsed = running ? now - Date.parse(entry.clock_in) : 0;
@@ -83,15 +96,15 @@ export function MyClockPage() {
   if (notLinked) {
     return (
       <div className="worker-portal">
-        <PageHeader title="Clock" />
-        <p className="muted">Your account is not linked to a worker.</p>
+        <PageHeader title="Clock" back={{ to: "/me", label: "My home" }} />
+        <EmptyState icon={UserX} title="Your account is not linked to a worker." />
       </div>
     );
   }
 
   return (
     <div className="worker-portal">
-      <PageHeader title="Clock" />
+      <PageHeader title="Clock" back={{ to: "/me", label: "My home" }} />
       <ErrorBanner error={act.error ?? clock.error ?? todays.error ?? roles.error} />
 
       <section className="card clock-panel">
@@ -99,32 +112,43 @@ export function MyClockPage() {
           <p className="muted">Loading…</p>
         ) : running ? (
           <>
-            <p className="clock-time" aria-live="polite">{clockText(elapsed)}</p>
+            <p className="clock-time" aria-live="polite">
+              {clockText(elapsed)}
+            </p>
             <p className="muted">
               Clocked in at {fmtTime(entry.clock_in)}
               {openBreak ? ` · on break for ${clockText(breakElapsed)}` : ""}
             </p>
             {openBreak ? (
-              <button className="big" disabled={act.isPending} onClick={() => act.mutate({ path: "/me/clock/break/end" })}>
-                End break
-              </button>
-            ) : (
-              <button
+              <Button
                 className="big"
+                icon={Play}
+                disabled={act.isPending}
+                onClick={() => act.mutate({ path: "/me/clock/break/end" })}
+              >
+                End break
+              </Button>
+            ) : (
+              <Button
+                className="big"
+                variant="secondary"
+                icon={Coffee}
                 disabled={act.isPending}
                 onClick={() => act.mutate({ path: "/me/clock/break/start", body: { paid: false } })}
               >
                 Start break
-              </button>
+              </Button>
             )}
-            <button
-              className="big danger"
+            <Button
+              className="big"
+              variant="danger"
+              icon={LogOut}
               disabled={act.isPending || openBreak !== null}
               onClick={() => act.mutate({ path: "/me/clock/out" })}
             >
               Clock out
-            </button>
-            {openBreak !== null && <p className="muted">End your break before you clock out.</p>}
+            </Button>
+            {openBreak !== null && <Alert tone="info">End your break before you clock out.</Alert>}
           </>
         ) : (
           <>
@@ -152,32 +176,44 @@ export function MyClockPage() {
                   </select>
                 </Field>
               )}
-              {!pickedShift && !roleChoice && <p className="muted">Pick a shift or a role to clock in.</p>}
+              {!pickedShift && !roleChoice && <p className="subtle small">Pick a shift or a role to clock in.</p>}
             </div>
-            <button className="big" disabled={act.isPending || !canClockIn} onClick={clockIn}>
+            <Button className="big" icon={LogIn} disabled={act.isPending || !canClockIn} onClick={clockIn}>
               Clock in
-            </button>
+            </Button>
           </>
         )}
       </section>
 
-      <section className="card">
-        <h2>Today</h2>
+      <Section title="Today">
         <Table
           rows={todays.data ?? []}
           empty="No time recorded today."
           columns={[
             { header: "In", cell: (v: EntryView) => fmtTime(v.entry.clock_in) },
             { header: "Out", cell: (v: EntryView) => (v.entry.clock_out ? fmtTime(v.entry.clock_out) : "Open") },
-            { header: "Breaks", cell: (v: EntryView) => String(v.entry.breaks.length) },
-            { header: "Hours", cell: (v: EntryView) => (v.entry.voided ? "Voided" : hours(v.worked_minutes)) },
+            { header: "Breaks", align: "right", cell: (v: EntryView) => String(v.entry.breaks.length) },
+            {
+              header: "Hours",
+              align: "right",
+              cell: (v: EntryView) => (v.entry.voided ? <StatusBadge status="voided" /> : hours(v.worked_minutes)),
+            },
             {
               header: "Flags",
-              cell: (v: EntryView) => (v.exceptions.length > 0 ? v.exceptions.map(words).join(", ") : ""),
+              cell: (v: EntryView) =>
+                v.exceptions.length > 0 ? (
+                  <div className="inline">
+                    {v.exceptions.map((x) => (
+                      <StatusBadge key={x} status={x} />
+                    ))}
+                  </div>
+                ) : (
+                  ""
+                ),
             },
           ]}
         />
-      </section>
+      </Section>
     </div>
   );
 }

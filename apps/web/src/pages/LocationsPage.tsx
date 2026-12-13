@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, patch, post } from "../lib/api";
 import type { Address, LegalEmployer, UpdateWorkLocation, WorkLocation } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table, US_STATES } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, PageHeader, Table, US_STATES } from "../components/ui";
 
 const ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu"];
 
@@ -38,20 +39,30 @@ export function LocationsPage() {
   const list = useQuery({ queryKey: ["work-locations"], queryFn: () => get<WorkLocation[]>("/work-locations") });
   const [form, setForm] = useState<Form>(emptyForm);
   const [editing, setEditing] = useState<WorkLocation | null>(null);
+  const [open, setOpen] = useState(false);
 
   const cancelEdit = () => {
     setEditing(null);
     setForm(emptyForm);
+    setOpen(false);
+    create.reset();
+    update.reset();
+  };
+  const startNew = () => {
+    setEditing(null);
+    setForm(emptyForm);
+    setOpen(true);
   };
   const startEdit = (l: WorkLocation) => {
     setEditing(l);
     setForm(formFrom(l));
+    setOpen(true);
   };
 
   const create = useMutation({
     mutationFn: () => post<WorkLocation>("/work-locations", { ...form, legal_employer_id: form.legal_employer_id || employers.data?.[0]?.id }),
     onSuccess: () => {
-      setForm(emptyForm);
+      cancelEdit();
       qc.invalidateQueries({ queryKey: ["work-locations"] });
     },
   });
@@ -73,11 +84,15 @@ export function LocationsPage() {
 
   return (
     <>
-      <PageHeader title="Work locations" />
+      <PageHeader
+        title="Work locations"
+        description="The sites where your people work."
+        action={<Button icon={Plus} onClick={startNew}>Add location</Button>}
+      />
       <ErrorBanner error={list.error} />
       <Table
         rows={list.data ?? []}
-        empty="No work locations yet."
+        empty="No work locations yet. Add the sites where your people work."
         columns={[
           { header: "Name", cell: (l) => l.name },
           { header: "Employer", cell: (l) => employerName(l.legal_employer_id) },
@@ -86,15 +101,16 @@ export function LocationsPage() {
           { header: "", cell: (l) => <button className="link" onClick={() => startEdit(l)}>Edit</button> },
         ]}
       />
+
+      <Drawer open={open} onClose={cancelEdit} title={editing ? `Edit ${editing.name}` : "Add work location"}>
       <form
-        className="card form"
+        className="form"
         onSubmit={(e) => {
           e.preventDefault();
           if (editing) update.mutate(editing);
           else create.mutate();
         }}
       >
-        <h2>{editing ? `Edit ${editing.name}` : "Add work location"}</h2>
         {err && !err.fields.length && <ErrorBanner error={err} />}
         <Field label="Legal employer" error={err?.field("legal_employer_id")}>
           <select
@@ -129,11 +145,14 @@ export function LocationsPage() {
             {ZONES.map((z) => <option key={z}>{z}</option>)}
           </select>
         </Field>
-        <button type="submit" disabled={create.isPending || update.isPending}>
-          {editing ? "Save changes" : "Add location"}
-        </button>
-        {editing && <button type="button" className="link" onClick={cancelEdit}>Cancel</button>}
+        <div className="form-actions">
+          <button type="submit" disabled={create.isPending || update.isPending}>
+            {editing ? "Save changes" : "Add location"}
+          </button>
+          <Button variant="secondary" onClick={cancelEdit}>Cancel</Button>
+        </div>
       </form>
+      </Drawer>
     </>
   );
 }

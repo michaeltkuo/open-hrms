@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ApiError, get } from "../lib/api";
 import type { Offboarding, OffboardingDetail, Worker } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { Alert, ErrorBanner, PageHeader, Table } from "../components/ui";
 import { errorText } from "../components/TimeOffPanel";
 import { SEPARATION_LABELS } from "../components/OffboardingPanel";
 import { workerName } from "./WorkersPage";
@@ -42,9 +42,9 @@ export function OffboardingListPage() {
 
   return (
     <>
-      <PageHeader title="Offboarding" />
+      <PageHeader title="Offboarding" description="Open separations and their checklist progress." />
       {forbidden ? (
-        <p className="banner error">Offboarding is available to owners and HR admins only.</p>
+        <Alert tone="danger">Offboarding is available to owners and HR admins only.</Alert>
       ) : (
         <>
           <ErrorBanner error={failure ? errorText(failure) : null} />

@@ -5,7 +5,8 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { get, getToken } from "../lib/api";
 import type { AccessRole, ComplianceItemKind, ComplianceReport, ComplianceSeverity } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { Download } from "lucide-react";
+import { Alert, Button, ErrorBanner, PageHeader, StatCard, StatusBadge, Table } from "../components/ui";
 import { fmtDay, useMe } from "./TimeEntriesPage";
 
 const COMPLIANCE_ROLES: AccessRole[] = ["owner", "hr_admin", "payroll_admin", "manager", "accountant"];
@@ -65,15 +66,16 @@ export function CompliancePage() {
     <>
       <PageHeader
         title="Compliance"
+        description="Open items that need attention, by due date."
         action={
           allowed ? (
-            <button onClick={() => csv.mutate()} disabled={csv.isPending}>
+            <Button variant="secondary" icon={Download} onClick={() => csv.mutate()} disabled={csv.isPending}>
               Download CSV
-            </button>
+            </Button>
           ) : undefined
         }
       />
-      {!allowed && <p className="muted">Your role cannot view the compliance dashboard.</p>}
+      {!allowed && <Alert tone="info">Your role cannot view the compliance dashboard.</Alert>}
       {allowed && (
         <>
           <ErrorBanner error={report.error ?? csv.error} />
@@ -81,15 +83,9 @@ export function CompliancePage() {
             <p className="muted">Loading…</p>
           ) : report.data ? (
             <>
-              <div className="compliance-counts">
-                <div className="card">
-                  <span className="muted">Overdue</span>
-                  <strong>{report.data.counts.overdue}</strong>
-                </div>
-                <div className="card">
-                  <span className="muted">Due soon</span>
-                  <strong>{report.data.counts.due_soon}</strong>
-                </div>
+              <div className="stats">
+                <StatCard label="Overdue" value={report.data.counts.overdue} tone="danger" />
+                <StatCard label="Due soon" value={report.data.counts.due_soon} tone="warning" />
               </div>
               <Table
                 rows={report.data.items}
@@ -97,13 +93,13 @@ export function CompliancePage() {
                 columns={[
                   {
                     header: "Severity",
-                    cell: (i) => <span className={`severity-badge ${i.severity}`}>{SEVERITY_LABELS[i.severity]}</span>,
+                    cell: (i) => <StatusBadge status={i.severity} label={SEVERITY_LABELS[i.severity]} />,
                   },
                   { header: "Type", cell: (i) => KIND_LABELS[i.kind] },
                   { header: "Item", cell: (i) => i.title },
                   { header: "Worker", cell: (i) => i.worker_name ?? "—" },
                   { header: "Due", cell: (i) => fmtDay(i.due_date) },
-                  { header: "Open", cell: (i) => <Link to={i.link}>Open</Link> },
+                  { header: "", key: "open", cell: (i) => <div className="row-actions"><Link to={i.link}>Open</Link></div> },
                 ]}
               />
             </>

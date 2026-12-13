@@ -12,7 +12,8 @@ import type {
   OnboardingFormField,
   OnboardingTask,
 } from "../lib/types";
-import { Field, Table } from "./ui";
+import { Plus } from "lucide-react";
+import { Alert, Badge, Button, Drawer, EmptyState, Field, Section, StatusBadge, Table } from "./ui";
 
 const ASSIGNEES: { value: OnboardingAssignee; label: string }[] = [
   { value: "worker", label: "Worker" },
@@ -86,14 +87,14 @@ function FormInput({
       <label className="field check">
         <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
         <span>{label}</span>
-        {field.help && <small className="muted">{field.help}</small>}
+        {field.help && <small className="hint">{field.help}</small>}
         {error && <small className="error">{error}</small>}
       </label>
     );
   }
   if (kind.type === "choice") {
     return (
-      <Field label={label} error={error}>
+      <Field label={label} error={error} hint={field.help || undefined}>
         <select value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value)}>
           <option value="">—</option>
           {kind.options.map((o) => (
@@ -102,7 +103,6 @@ function FormInput({
             </option>
           ))}
         </select>
-        {field.help && <small className="muted">{field.help}</small>}
       </Field>
     );
   }
@@ -112,14 +112,13 @@ function FormInput({
   }
   const inputType = kind.type === "date" ? "date" : kind.type === "money" || kind.type === "integer" ? "number" : "text";
   return (
-    <Field label={label} error={error}>
+    <Field label={label} error={error} hint={field.help || undefined}>
       <input
         type={inputType}
         step={kind.type === "money" || kind.type === "integer" ? 1 : undefined}
         value={typeof value === "string" ? value : ""}
         onChange={(e) => onChange(e.target.value)}
       />
-      {field.help && <small className="muted">{field.help}</small>}
     </Field>
   );
 }
@@ -155,14 +154,13 @@ function CompleteForm({
 
   return (
     <form
-      className="card form"
+      className="form"
       onSubmit={(e) => {
         e.preventDefault();
         complete.mutate();
       }}
     >
-      <h3>{def.title}</h3>
-      {err && !err.fields.length && <div className="banner error">{err.message}</div>}
+      {err && !err.fields.length && <Alert tone="danger">{err.message}</Alert>}
       {err && err.fields.length > 0 && (
         <ul className="error">
           {err.fields.map((f) => (
@@ -187,13 +185,13 @@ function CompleteForm({
           <span>{def.attestation}</span>
         </label>
       )}
-      <div className="row-actions">
+      <div className="form-actions">
         <button type="submit" disabled={complete.isPending}>
           Mark complete
         </button>
-        <button type="button" className="link" onClick={onCancel}>
+        <Button variant="secondary" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -205,7 +203,7 @@ function AnswersView({ taskId }: { taskId: string }) {
     queryKey: ["onboarding-answers", taskId],
     queryFn: () => get<Record<string, unknown>>(`/onboarding-tasks/${taskId}/answers`),
   });
-  if (answers.error) return <p className="error">{String(answers.error)}</p>;
+  if (answers.error) return <Alert tone="danger">{String(answers.error)}</Alert>;
   if (!answers.data) return <p className="muted">Loading answers…</p>;
   return <pre className="answers">{JSON.stringify(answers.data, null, 2)}</pre>;
 }
@@ -232,6 +230,8 @@ export function OnboardingPanel({ workerId }: { workerId: string }) {
   const [newTask, setNewTask] = useState<NewOnboardingTask>({ title: "", assignee: "employer", due_date: null, required: true });
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [starting, setStarting] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["onboarding-checklist", workerId] });
@@ -245,6 +245,7 @@ export function OnboardingPanel({ workerId }: { workerId: string }) {
     },
     onSuccess: () => {
       setNotice("Onboarding started.");
+      setStarting(false);
       refresh();
     },
     onError: setActionError,
@@ -270,6 +271,7 @@ export function OnboardingPanel({ workerId }: { workerId: string }) {
     onSuccess: () => {
       setNewTask({ title: "", assignee: "employer", due_date: null, required: true });
       setNotice("Task added.");
+      setAdding(false);
       refresh();
     },
     onError: setActionError,
@@ -286,57 +288,88 @@ export function OnboardingPanel({ workerId }: { workerId: string }) {
     waive.mutate({ task, note: note.trim() });
   };
 
-  if (checklistQuery.isPending) return <div className="card"><h2>Onboarding</h2><p className="muted">Loading…</p></div>;
-  if (checklistQuery.error) return <div className="card"><h2>Onboarding</h2><div className="banner error">{String(checklistQuery.error)}</div></div>;
+  if (checklistQuery.isPending) return <Section title="Onboarding"><p className="muted">Loading…</p></Section>;
+  if (checklistQuery.error) return <Section title="Onboarding"><Alert tone="danger">{String(checklistQuery.error)}</Alert></Section>;
 
   const checklist = checklistQuery.data ?? null;
   const todayStr = today();
   const formDefs = forms.data ?? [];
   const formFor = (key: string | null) => formDefs.find((f) => f.key === key) ?? null;
   const err = actionError instanceof ApiError ? actionError : null;
+  const errorAlert = actionError !== null && (
+    <Alert tone="danger">{err ? err.message : actionError instanceof Error ? actionError.message : String(actionError)}</Alert>
+  );
 
   if (!checklist) {
+    const closeStart = () => {
+      setStarting(false);
+      setActionError(null);
+    };
     return (
-      <div className="card">
-        <h2>Onboarding</h2>
-        <p className="muted">No onboarding checklist yet.</p>
-        {notice && <div className="banner notice">{notice}</div>}
-        {actionError !== null && <div className="banner error">{actionError instanceof Error ? actionError.message : String(actionError)}</div>}
-        <form
-          className="form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setActionError(null);
-            start.mutate();
-          }}
-        >
-          <Field label="Start date">
-            <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-          </Field>
-          <button type="submit" disabled={start.isPending || startDate === ""}>
-            Start onboarding
-          </button>
-        </form>
-      </div>
+      <Section title="Onboarding">
+        {notice && <Alert tone="success">{notice}</Alert>}
+        {!starting && errorAlert}
+        <EmptyState
+          title="No onboarding checklist yet"
+          action={
+            <Button icon={Plus} onClick={() => setStarting(true)}>
+              Start onboarding
+            </Button>
+          }
+        />
+        <Drawer open={starting} onClose={closeStart} title="Start onboarding">
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setActionError(null);
+              start.mutate();
+            }}
+          >
+            {errorAlert}
+            <Field label="Start date">
+              <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+            </Field>
+            <div className="form-actions">
+              <button type="submit" disabled={start.isPending || startDate === ""}>
+                Start onboarding
+              </button>
+              <Button variant="secondary" onClick={closeStart}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Drawer>
+      </Section>
     );
   }
 
   const tasks = checklist.tasks;
   const completingTask = completing ? tasks.find((t) => t.id === completing) ?? null : null;
   const completingDef = completingTask ? formFor(completingTask.form_key) : null;
+  const answersTask = answersFor ? tasks.find((t) => t.id === answersFor) ?? null : null;
+  const closeAdd = () => {
+    setAdding(false);
+    setActionError(null);
+  };
 
   return (
-    <div className="card">
-      <h2>Onboarding</h2>
-      <p>
-        Status: <strong>{checklist.status}</strong>, start {checklist.start_date}, rules for {checklist.state}.
-      </p>
-      {notice && <div className="banner notice">{notice}</div>}
-      {actionError !== null && (
-        <div className="banner error">
-          {err ? err.message : actionError instanceof Error ? actionError.message : String(actionError)}
+    <Section
+      title="Onboarding checklist"
+      description={`Starts ${checklist.start_date} · rules for ${checklist.state}`}
+      action={
+        <div className="inline">
+          <StatusBadge status={checklist.status} />
+          {checklist.status === "open" && (
+            <Button variant="secondary" size="sm" icon={Plus} onClick={() => { setNotice(null); setAdding(true); }}>
+              Add task
+            </Button>
+          )}
         </div>
-      )}
+      }
+    >
+      {notice && <Alert tone="success">{notice}</Alert>}
+      {!adding && errorAlert}
       <Table
         rows={tasks}
         empty="No tasks on this checklist."
@@ -348,15 +381,23 @@ export function OnboardingPanel({ workerId }: { workerId: string }) {
             header: "Due",
             cell: (t) =>
               t.due_date ? (
-                <span style={isOverdue(t, todayStr) ? { color: "var(--danger, #b42318)", fontWeight: 600 } : undefined}>
+                <span className="inline">
                   {t.due_date}
-                  {isOverdue(t, todayStr) ? " (overdue)" : ""}
+                  {isOverdue(t, todayStr) && <Badge tone="danger">Overdue</Badge>}
                 </span>
               ) : (
                 "—"
               ),
           },
-          { header: "Status", cell: (t) => (t.note ? `${t.status} — ${t.note}` : t.status) },
+          {
+            header: "Status",
+            cell: (t) => (
+              <>
+                <StatusBadge status={t.status} />
+                {t.note && <small className="muted"><br />{t.note}</small>}
+              </>
+            ),
+          },
           {
             header: "",
             cell: (t) => (
@@ -373,7 +414,7 @@ export function OnboardingPanel({ workerId }: { workerId: string }) {
                 )}
                 {t.form_key && (
                   <button className="link" onClick={() => setAnswersFor(answersFor === t.id ? null : t.id)}>
-                    {answersFor === t.id ? "Hide answers" : "View answers"}
+                    View answers
                   </button>
                 )}
               </span>
@@ -381,48 +422,65 @@ export function OnboardingPanel({ workerId }: { workerId: string }) {
           },
         ]}
       />
-      {answersFor && <AnswersView taskId={answersFor} />}
-      {completingTask && completingDef && (
-        <CompleteForm task={completingTask} def={completingDef} onDone={() => setCompleting(null)} onCancel={() => setCompleting(null)} />
-      )}
+
+      <Drawer open={!!answersTask} onClose={() => setAnswersFor(null)} title={answersTask ? `Answers: ${answersTask.title}` : "Answers"}>
+        {answersFor && <AnswersView taskId={answersFor} />}
+      </Drawer>
+      <Drawer
+        open={!!(completingTask && completingDef)}
+        onClose={() => setCompleting(null)}
+        title={completingDef?.title ?? "Complete task"}
+        wide
+      >
+        {completingTask && completingDef && (
+          <CompleteForm task={completingTask} def={completingDef} onDone={() => setCompleting(null)} onCancel={() => setCompleting(null)} />
+        )}
+      </Drawer>
 
       {checklist.status === "open" && (
-        <form
-          className="form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setNotice(null);
-            setActionError(null);
-            addTask.mutate(checklist.id);
-          }}
-        >
-          <h3>Add task</h3>
-          <div className="row">
+        <Drawer open={adding} onClose={closeAdd} title="Add task">
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setNotice(null);
+              setActionError(null);
+              addTask.mutate(checklist.id);
+            }}
+          >
+            {errorAlert}
             <Field label="Title">
               <input value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} />
             </Field>
-            <Field label="Assignee">
-              <select value={newTask.assignee} onChange={(e) => setNewTask({ ...newTask, assignee: e.target.value as OnboardingAssignee })}>
-                {ASSIGNEES.map((a) => (
-                  <option key={a.value} value={a.value}>
-                    {a.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Due date">
-              <input type="date" value={newTask.due_date ?? ""} onChange={(e) => setNewTask({ ...newTask, due_date: e.target.value || null })} />
-            </Field>
-          </div>
-          <label className="field check">
-            <input type="checkbox" checked={newTask.required ?? true} onChange={(e) => setNewTask({ ...newTask, required: e.target.checked })} />
-            <span>Required before the checklist completes</span>
-          </label>
-          <button type="submit" disabled={addTask.isPending || newTask.title.trim() === ""}>
-            Add task
-          </button>
-        </form>
+            <div className="row">
+              <Field label="Assignee">
+                <select value={newTask.assignee} onChange={(e) => setNewTask({ ...newTask, assignee: e.target.value as OnboardingAssignee })}>
+                  {ASSIGNEES.map((a) => (
+                    <option key={a.value} value={a.value}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Due date">
+                <input type="date" value={newTask.due_date ?? ""} onChange={(e) => setNewTask({ ...newTask, due_date: e.target.value || null })} />
+              </Field>
+            </div>
+            <label className="field check">
+              <input type="checkbox" checked={newTask.required ?? true} onChange={(e) => setNewTask({ ...newTask, required: e.target.checked })} />
+              <span>Required before the checklist completes</span>
+            </label>
+            <div className="form-actions">
+              <button type="submit" disabled={addTask.isPending || newTask.title.trim() === ""}>
+                Add task
+              </button>
+              <Button variant="secondary" onClick={closeAdd}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Drawer>
       )}
-    </div>
+    </Section>
   );
 }

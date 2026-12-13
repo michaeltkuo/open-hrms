@@ -3,7 +3,8 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post, ApiError } from "../lib/api";
 import type { CaseStatus, CaseType, MyCase, NewSelfCase } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Send } from "lucide-react";
+import { Alert, Button, ErrorBanner, Field, PageHeader, Section, StatusBadge, Table } from "../components/ui";
 
 const CASE_TYPE: Record<CaseType, string> = {
   complaint: "Complaint",
@@ -63,15 +64,13 @@ export function MyCasesPage() {
 
   return (
     <div className="worker-portal">
-      <PageHeader title="Report a concern" />
+      <PageHeader title="Report a concern" back={{ to: "/me", label: "My home" }} />
       <ErrorBanner error={cases.error} />
 
-      <section className="card portal-task">
-        <h2>Tell us what happened</h2>
-        <p className="muted">HR reviews every report. You will see its status below.</p>
-        <form className="form portal-panel" onSubmit={submit}>
+      <Section title="Tell us what happened" description="HR reviews every report. You will see its status below.">
+        <form className="form" onSubmit={submit}>
           <ErrorBanner error={report.error} />
-          {sent && <div className="banner ok">Your report was sent. Reference {sent}.</div>}
+          {sent && <Alert tone="success">Your report was sent. Reference {sent}.</Alert>}
           <Field label="Category">
             <select value={caseType} onChange={(e) => setCaseType(e.target.value as CaseType)}>
               {(Object.keys(CASE_TYPE) as CaseType[]).map((t) => (
@@ -93,16 +92,19 @@ export function MyCasesPage() {
               required
             />
           </Field>
-          <div className="row actions">
-            <button type="submit" disabled={report.isPending || title.trim() === "" || summary.trim() === ""}>
+          <div className="form-actions">
+            <Button
+              type="submit"
+              icon={Send}
+              disabled={report.isPending || title.trim() === "" || summary.trim() === ""}
+            >
               {report.isPending ? "Sending…" : "Send report"}
-            </button>
+            </Button>
           </div>
         </form>
-      </section>
+      </Section>
 
-      <section className="card portal-task">
-        <h2>My reports</h2>
+      <Section title="My reports" className="mt-6">
         {cases.isPending && <p className="muted">Loading reports…</p>}
         {cases.data && (
           <Table
@@ -112,12 +114,15 @@ export function MyCasesPage() {
               { header: "Reference", cell: (r: MyCase) => r.number },
               { header: "Title", cell: (r: MyCase) => r.title },
               { header: "Category", cell: (r: MyCase) => CASE_TYPE[r.case_type] },
-              { header: "Status", cell: (r: MyCase) => CASE_STATUS[r.status] },
+              {
+                header: "Status",
+                cell: (r: MyCase) => <StatusBadge status={r.status} label={CASE_STATUS[r.status]} />,
+              },
               { header: "Opened", cell: (r: MyCase) => formatDay(r.opened_on) },
             ]}
           />
         )}
-      </section>
+      </Section>
     </div>
   );
 }

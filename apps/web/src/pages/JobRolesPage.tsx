@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, patch, post } from "../lib/api";
 import type { Cents, Eeo1Category, JobRole, NewJobRole, PayBasis, UpdateJobRole, WorkerEligibility } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, PageHeader, StatusBadge, Table, humanize } from "../components/ui";
 
 const PAY_BASES: PayBasis[] = ["hourly", "per_event", "per_shift", "daily", "salary", "project_fee"];
 const ELIGIBILITY: WorkerEligibility[] = ["employees", "contractors", "both"];
@@ -19,9 +20,6 @@ const EEO1: Eeo1Category[] = [
   "laborers_helpers",
   "service_workers",
 ];
-
-/** "per_event" -> "per event" for display. */
-const words = (s: string) => s.replace(/_/g, " ");
 
 const emptyForm = {
   name: "",
@@ -76,14 +74,24 @@ export function JobRolesPage() {
   });
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState<JobRole | null>(null);
+  const [open, setOpen] = useState(false);
 
   const cancelEdit = () => {
     setEditing(null);
     setForm(emptyForm);
+    setOpen(false);
+    create.reset();
+    update.reset();
+  };
+  const startNew = () => {
+    setEditing(null);
+    setForm(emptyForm);
+    setOpen(true);
   };
   const startEdit = (r: JobRole) => {
     setEditing(r);
     setForm(formFrom(r));
+    setOpen(true);
   };
 
   const create = useMutation({
@@ -101,7 +109,7 @@ export function JobRolesPage() {
       return post<JobRole>("/job-roles", body);
     },
     onSuccess: () => {
-      setForm(emptyForm);
+      cancelEdit();
       qc.invalidateQueries({ queryKey: ["job-roles"] });
     },
   });
@@ -125,38 +133,42 @@ export function JobRolesPage() {
 
   return (
     <>
-      <PageHeader title="Job roles" />
+      <PageHeader
+        title="Job roles"
+        description="The kinds of work your organization offers."
+        action={<Button icon={Plus} onClick={startNew}>Add job role</Button>}
+      />
       <ErrorBanner error={list.error ?? toggle.error} />
       <Table
         rows={list.data ?? []}
-        empty="No job roles yet. Add the kinds of work your organization offers below."
+        empty="No job roles yet. Add the kinds of work your organization offers."
         columns={[
           { header: "Name", cell: (r) => r.name },
-          { header: "Pay basis", cell: (r) => words(r.default_pay_basis) },
-          { header: "Default rate", cell: (r) => (r.default_rate === null ? "—" : `$${(r.default_rate / 100).toFixed(2)}`) },
-          { header: "Eligibility", cell: (r) => words(r.eligibility) },
-          { header: "Status", cell: (r) => (r.active ? "Active" : "Inactive") },
+          { header: "Pay basis", cell: (r) => humanize(r.default_pay_basis) },
+          { header: "Default rate", align: "right", cell: (r) => (r.default_rate === null ? "—" : `$${(r.default_rate / 100).toFixed(2)}`) },
+          { header: "Eligibility", cell: (r) => humanize(r.eligibility) },
+          { header: "Status", cell: (r) => <StatusBadge status={r.active ? "active" : "inactive"} /> },
           {
             header: "",
             cell: (r) => (
-              <>
-                <button className="link" onClick={() => startEdit(r)}>Edit</button>{" "}
+              <div className="row-actions">
+                <button className="link" onClick={() => startEdit(r)}>Edit</button>
                 <button className="link" onClick={() => toggle.mutate(r)}>{r.active ? "Deactivate" : "Activate"}</button>
-              </>
+              </div>
             ),
           },
         ]}
       />
 
+      <Drawer open={open} onClose={cancelEdit} title={editing ? `Edit ${editing.name}` : "Add job role"}>
       <form
-        className="card form"
+        className="form"
         onSubmit={(e) => {
           e.preventDefault();
           if (editing) update.mutate(editing);
           else create.mutate();
         }}
       >
-        <h2>{editing ? `Edit ${editing.name}` : "Add job role"}</h2>
         {err && !err.fields.length && <ErrorBanner error={err} />}
         <Field label="Name" error={err?.field("name")}>
           <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -167,18 +179,21 @@ export function JobRolesPage() {
         <div className="row">
           <Field label="Pay basis" error={err?.field("default_pay_basis")}>
             <select value={form.default_pay_basis} onChange={(e) => setForm({ ...form, default_pay_basis: e.target.value as PayBasis })}>
-              {PAY_BASES.map((p) => <option key={p} value={p}>{words(p)}</option>)}
+              {PAY_BASES.map((p) => <option key={p} value={p}>{humanize(p)}</option>)}
             </select>
           </Field>
-          <Field label="Default rate in dollars (optional)" error={err?.field("default_rate")}>
+          <Field
+            label="Default rate in dollars (optional)"
+            hint="Default only; a person's pay comes from their agreement."
+            error={err?.field("default_rate")}
+          >
             <input type="number" min="0" step="0.01" value={form.default_rate} onChange={(e) => setForm({ ...form, default_rate: e.target.value })} />
-            <small className="muted">Default only; a person's pay comes from their agreement.</small>
           </Field>
         </div>
         <div className="row">
           <Field label="Eligibility" error={err?.field("eligibility")}>
             <select value={form.eligibility} onChange={(e) => setForm({ ...form, eligibility: e.target.value as WorkerEligibility })}>
-              {ELIGIBILITY.map((x) => <option key={x} value={x}>{words(x)}</option>)}
+              {ELIGIBILITY.map((x) => <option key={x} value={x}>{humanize(x)}</option>)}
             </select>
           </Field>
           <Field label="Workers' comp code (optional)" error={err?.field("workers_comp_code")}>
@@ -188,17 +203,20 @@ export function JobRolesPage() {
         <Field label="EEO-1 category (optional)" error={err?.field("eeo1_category")}>
           <select value={form.eeo1_category} onChange={(e) => setForm({ ...form, eeo1_category: e.target.value })}>
             <option value="">None</option>
-            {EEO1.map((c) => <option key={c} value={c}>{words(c)}</option>)}
+            {EEO1.map((c) => <option key={c} value={c}>{humanize(c)}</option>)}
           </select>
         </Field>
-        <Field label="FLSA exempt eligible (salaried roles only)" error={err?.field("flsa_exempt_eligible")}>
+        <Field label="FLSA exempt eligible (salaried roles only)" className="check" error={err?.field("flsa_exempt_eligible")}>
           <input type="checkbox" checked={form.flsa_exempt_eligible} onChange={(e) => setForm({ ...form, flsa_exempt_eligible: e.target.checked })} />
         </Field>
-        <button type="submit" disabled={create.isPending || update.isPending}>
-          {editing ? "Save changes" : "Add job role"}
-        </button>
-        {editing && <button type="button" className="link" onClick={cancelEdit}>Cancel</button>}
+        <div className="form-actions">
+          <button type="submit" disabled={create.isPending || update.isPending}>
+            {editing ? "Save changes" : "Add job role"}
+          </button>
+          <Button variant="secondary" onClick={cancelEdit}>Cancel</Button>
+        </div>
       </form>
+      </Drawer>
     </>
   );
 }

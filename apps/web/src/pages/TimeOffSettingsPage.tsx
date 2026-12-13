@@ -20,7 +20,22 @@ import type {
   WorkLocation,
   WorkerType,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import {
+  Alert,
+  Button,
+  Drawer,
+  ErrorBanner,
+  Field,
+  FilterBar,
+  PageHeader,
+  Section,
+  StatusBadge,
+  Table,
+  Tabs,
+  humanize,
+  useDrawer,
+} from "../components/ui";
 import {
   canConfigureTimeOff,
   errorText,
@@ -63,13 +78,14 @@ function accrualSummary(a: AccrualMethod): string {
 
 const optionalHours = (minutes: number | null) => (minutes === null ? "—" : `${hours(minutes)} h`);
 
+type Tab = "types" | "policies" | "holidays";
+
 export function TimeOffSettingsPage() {
   const me = useCurrentUser();
   const configure = canConfigureTimeOff(me.data);
-  const [editingType, setEditingType] = useState<TimeOffType | null>(null);
-  const [editingPolicy, setEditingPolicy] = useState<TimeOffPolicy | null>(null);
-  // Changing a key remounts a create form, which clears it after a save.
-  const [createKey, setCreateKey] = useState(0);
+  const [tab, setTab] = useState<Tab>("types");
+  const typeDrawer = useDrawer<TimeOffType>();
+  const policyDrawer = useDrawer<TimeOffPolicy>();
 
   const types = useTimeOffTypes();
   const policies = useQuery({ queryKey: ["time-off-policies"], queryFn: () => get<TimeOffPolicy[]>("/time-off/policies") });
@@ -79,95 +95,117 @@ export function TimeOffSettingsPage() {
   const locationNames = (ids: Uuid[]) =>
     ids.length === 0 ? "All locations" : ids.map((id) => locations.data?.find((l) => l.id === id)?.name ?? "—").join(", ");
 
+  const action =
+    !configure ? null : tab === "types" ? (
+      <Button icon={Plus} onClick={typeDrawer.openNew}>Add type</Button>
+    ) : tab === "policies" && (types.data?.length ?? 0) > 0 ? (
+      <Button icon={Plus} onClick={policyDrawer.openNew}>Add policy</Button>
+    ) : null;
+
   return (
     <>
-      <PageHeader title="Time off settings" />
+      <PageHeader title="Time off settings" description="Time off types, accrual policies and holidays." action={action} />
       <ErrorBanner error={me.error ?? types.error ?? policies.error ?? locations.error} />
       {me.data && !configure && (
-        <p className="muted">Only owners and HR admins can change time off settings. You can view them here.</p>
+        <Alert tone="info">Only owners and HR admins can change time off settings. You can view them here.</Alert>
       )}
 
-      <section className="card">
-        <h2>Time off types</h2>
+      <Tabs<Tab>
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "types", label: "Types", count: types.data?.length },
+          { key: "policies", label: "Accrual policies", count: policies.data?.length },
+          { key: "holidays", label: "Holidays" },
+        ]}
+      />
+
+      {tab === "types" && (
         <Table
           rows={types.data ?? []}
           empty="No time off types yet."
           columns={[
             { header: "Name", cell: (t: TimeOffType) => t.name },
-            { header: "Code", cell: (t: TimeOffType) => t.code },
+            { header: "Code", cell: (t: TimeOffType) => <code>{t.code}</code> },
             { header: "Paid", cell: (t: TimeOffType) => (t.paid ? "Yes" : "No") },
             { header: "Tracks balance", cell: (t: TimeOffType) => (t.tracks_balance ? "Yes" : "No") },
-            { header: "Status", cell: (t: TimeOffType) => (t.active ? "Active" : "Inactive") },
+            { header: "Status", cell: (t: TimeOffType) => <StatusBadge status={t.active ? "active" : "inactive"} /> },
             {
               header: "",
               cell: (t: TimeOffType) =>
-                configure ? <button className="link" onClick={() => setEditingType(t)}>Edit</button> : null,
+                configure ? (
+                  <div className="row-actions">
+                    <button className="link" onClick={() => typeDrawer.openWith(t)}>Edit</button>
+                  </div>
+                ) : null,
             },
           ]}
         />
-        {configure && (
-          <>
-            <h2 style={{ marginTop: 20 }}>Add a type</h2>
-            <TypeForm key={`create-type-${createKey}`} onSaved={() => setCreateKey((k) => k + 1)} />
-          </>
-        )}
-        {configure && editingType && (
-          <>
-            <h2 style={{ marginTop: 20 }}>Edit {editingType.name}</h2>
-            <TypeForm key={editingType.id} initial={editingType} onSaved={() => setEditingType(null)} />
-          </>
-        )}
-      </section>
+      )}
 
-      <section className="card">
-        <h2>Accrual policies</h2>
+      {tab === "policies" && (
         <Table
           rows={policies.data ?? []}
           empty="No policies yet. A policy gives workers a balance of a type."
           columns={[
             { header: "Name", cell: (p: TimeOffPolicy) => p.name },
             { header: "Type", cell: (p: TimeOffPolicy) => typeName(p.type_id) },
-            { header: "Worker types", cell: (p: TimeOffPolicy) => p.worker_types.join(", ") },
+            { header: "Worker types", cell: (p: TimeOffPolicy) => p.worker_types.map(humanize).join(", ") },
             { header: "Locations", cell: (p: TimeOffPolicy) => locationNames(p.location_ids) },
             { header: "Accrual", cell: (p: TimeOffPolicy) => `${METHOD_LABELS[p.accrual.method]}: ${accrualSummary(p.accrual)}` },
-            { header: "Cap", cell: (p: TimeOffPolicy) => optionalHours(p.cap_minutes) },
-            { header: "Carryover", cell: (p: TimeOffPolicy) => optionalHours(p.carryover_minutes) },
-            { header: "Waiting days", cell: (p: TimeOffPolicy) => p.waiting_days },
-            { header: "Status", cell: (p: TimeOffPolicy) => (p.active ? "Active" : "Inactive") },
+            { header: "Cap", align: "right", cell: (p: TimeOffPolicy) => optionalHours(p.cap_minutes) },
+            { header: "Carryover", align: "right", cell: (p: TimeOffPolicy) => optionalHours(p.carryover_minutes) },
+            { header: "Waiting days", align: "right", cell: (p: TimeOffPolicy) => p.waiting_days },
+            { header: "Status", cell: (p: TimeOffPolicy) => <StatusBadge status={p.active ? "active" : "inactive"} /> },
             {
               header: "",
               cell: (p: TimeOffPolicy) =>
-                configure ? <button className="link" onClick={() => setEditingPolicy(p)}>Edit</button> : null,
+                configure ? (
+                  <div className="row-actions">
+                    <button className="link" onClick={() => policyDrawer.openWith(p)}>Edit</button>
+                  </div>
+                ) : null,
             },
           ]}
         />
-        {configure && (types.data?.length ?? 0) > 0 && (
-          <>
-            <h2 style={{ marginTop: 20 }}>Add a policy</h2>
-            <PolicyForm key={`create-policy-${createKey}`} types={types.data ?? []} locations={locations.data ?? []} onSaved={() => setCreateKey((k) => k + 1)} />
-          </>
-        )}
-        {configure && editingPolicy && (
-          <>
-            <h2 style={{ marginTop: 20 }}>Edit {editingPolicy.name}</h2>
-            <PolicyForm
-              key={editingPolicy.id}
-              initial={editingPolicy}
-              types={types.data ?? []}
-              locations={locations.data ?? []}
-              onSaved={() => setEditingPolicy(null)}
-            />
-          </>
-        )}
-      </section>
+      )}
 
-      <HolidaysSection configure={configure} />
+      {tab === "holidays" && <HolidaysSection configure={configure} />}
+
+      <Drawer
+        open={configure && typeDrawer.open}
+        onClose={typeDrawer.close}
+        title={typeDrawer.item ? `Edit ${typeDrawer.item.name}` : "Add a time off type"}
+      >
+        <TypeForm
+          key={typeDrawer.item?.id ?? "new"}
+          initial={typeDrawer.item ?? undefined}
+          onSaved={typeDrawer.close}
+          onCancel={typeDrawer.close}
+        />
+      </Drawer>
+
+      <Drawer
+        wide
+        open={configure && policyDrawer.open}
+        onClose={policyDrawer.close}
+        title={policyDrawer.item ? `Edit ${policyDrawer.item.name}` : "Add an accrual policy"}
+      >
+        <PolicyForm
+          key={policyDrawer.item?.id ?? "new"}
+          initial={policyDrawer.item ?? undefined}
+          types={types.data ?? []}
+          locations={locations.data ?? []}
+          onSaved={policyDrawer.close}
+          onCancel={policyDrawer.close}
+        />
+      </Drawer>
     </>
   );
 }
 
 /** Create or edit a time off type. The code is fixed once created. */
-function TypeForm({ initial, onSaved }: { initial?: TimeOffType; onSaved: () => void }) {
+function TypeForm({ initial, onSaved, onCancel }: { initial?: TimeOffType; onSaved: () => void; onCancel: () => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState(initial?.name ?? "");
   const [code, setCode] = useState(initial?.code ?? "");
@@ -199,35 +237,32 @@ function TypeForm({ initial, onSaved }: { initial?: TimeOffType; onSaved: () => 
         <Field label="Name">
           <input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Code (letters and digits)">
+        <Field label="Code" hint="Letters and digits.">
           <input value={code} disabled={!!initial} onChange={(e) => setCode(e.target.value)} />
         </Field>
       </div>
-      <div className="row">
-        <label className="field">
-          <span>
-            <input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} style={{ width: "auto", marginRight: 6 }} />
-            Paid
-          </span>
+      <div className="row actions">
+        <label className="field check">
+          <input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} />
+          <span>Paid</span>
         </label>
-        <label className="field">
-          <span>
-            <input type="checkbox" checked={tracks} onChange={(e) => setTracks(e.target.checked)} style={{ width: "auto", marginRight: 6 }} />
-            Tracks a balance
-          </span>
+        <label className="field check">
+          <input type="checkbox" checked={tracks} onChange={(e) => setTracks(e.target.checked)} />
+          <span>Tracks a balance</span>
         </label>
         {initial && (
-          <label className="field">
-            <span>
-              <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} style={{ width: "auto", marginRight: 6 }} />
-              Active
-            </span>
+          <label className="field check">
+            <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+            <span>Active</span>
           </label>
         )}
       </div>
-      <button type="submit" disabled={save.isPending || name.trim() === "" || (!initial && code.trim() === "")}>
-        {initial ? "Save type" : "Add type"}
-      </button>
+      <div className="form-actions">
+        <button type="submit" disabled={save.isPending || name.trim() === "" || (!initial && code.trim() === "")}>
+          {initial ? "Save type" : "Add type"}
+        </button>
+        <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+      </div>
     </form>
   );
 }
@@ -238,11 +273,13 @@ function PolicyForm({
   types,
   locations,
   onSaved,
+  onCancel,
 }: {
   initial?: TimeOffPolicy;
   types: TimeOffType[];
   locations: WorkLocation[];
   onSaved: () => void;
+  onCancel: () => void;
 }) {
   const qc = useQueryClient();
   const a = initial?.accrual;
@@ -322,10 +359,8 @@ function PolicyForm({
         <legend>Worker types</legend>
         {WORKER_TYPES.map((w) => (
           <label key={w.value} className="field">
-            <span>
-              <input type="checkbox" checked={workerTypes.includes(w.value)} onChange={() => setWorkerTypes(toggle(workerTypes, w.value))} style={{ width: "auto", marginRight: 6 }} />
-              {w.label}
-            </span>
+            <input type="checkbox" checked={workerTypes.includes(w.value)} onChange={() => setWorkerTypes(toggle(workerTypes, w.value))} />
+            <span>{w.label}</span>
           </label>
         ))}
       </fieldset>
@@ -333,10 +368,8 @@ function PolicyForm({
         <legend>Work locations (none checked means all)</legend>
         {locations.map((l) => (
           <label key={l.id} className="field">
-            <span>
-              <input type="checkbox" checked={locationIds.includes(l.id)} onChange={() => setLocationIds(toggle(locationIds, l.id))} style={{ width: "auto", marginRight: 6 }} />
-              {l.name}
-            </span>
+            <input type="checkbox" checked={locationIds.includes(l.id)} onChange={() => setLocationIds(toggle(locationIds, l.id))} />
+            <span>{l.name}</span>
           </label>
         ))}
       </fieldset>
@@ -385,16 +418,17 @@ function PolicyForm({
         </Field>
       </div>
       {initial && (
-        <label className="field">
-          <span>
-            <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} style={{ width: "auto", marginRight: 6 }} />
-            Active
-          </span>
+        <label className="field check">
+          <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+          <span>Active</span>
         </label>
       )}
-      <button type="submit" disabled={save.isPending || name.trim() === "" || typeId === "" || workerTypes.length === 0}>
-        {initial ? "Save policy" : "Add policy"}
-      </button>
+      <div className="form-actions">
+        <button type="submit" disabled={save.isPending || name.trim() === "" || typeId === "" || workerTypes.length === 0}>
+          {initial ? "Save policy" : "Add policy"}
+        </button>
+        <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+      </div>
     </form>
   );
 }
@@ -409,6 +443,11 @@ function HolidaysSection({ configure }: { configure: boolean }) {
   const [employerId, setEmployerId] = useState("");
   const [federalEmployer, setFederalEmployer] = useState("");
   const [federalMessage, setFederalMessage] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const closeAdd = () => {
+    setAdding(false);
+    add.reset();
+  };
 
   const holidays = useQuery({ queryKey: ["holidays", year], queryFn: () => get<Holiday[]>(`/holidays?year=${year}`) });
   const employers = useQuery({ queryKey: ["legal-employers"], queryFn: () => get<LegalEmployer[]>("/legal-employers") });
@@ -427,6 +466,7 @@ function HolidaysSection({ configure }: { configure: boolean }) {
     onSuccess: () => {
       setDate("");
       setName("");
+      closeAdd();
       qc.invalidateQueries({ queryKey: ["holidays"] });
     },
   });
@@ -451,20 +491,24 @@ function HolidaysSection({ configure }: { configure: boolean }) {
   };
 
   return (
-    <section className="card">
-      <h2>Holidays</h2>
-      <div className="row">
-        <label className="field">
-          <span>Year</span>
+    <>
+      <FilterBar>
+        <Field label="Year">
           <input type="number" min={1900} max={2100} value={year} onChange={(e) => setYear(Number(e.target.value))} />
-        </label>
-      </div>
+        </Field>
+        {configure && (
+          <>
+            <span className="spacer" />
+            <Button variant="secondary" icon={Plus} onClick={() => setAdding(true)}>Add holiday</Button>
+          </>
+        )}
+      </FilterBar>
       <ErrorBanner error={holidays.error ?? employers.error} />
       <Table
         rows={holidays.data ?? []}
         empty={`No holidays in ${year}.`}
         columns={[
-          { header: "Date", cell: (h: Holiday) => h.date },
+          { header: "Date", cell: (h: Holiday) => <span className="nowrap">{h.date}</span> },
           { header: "Name", cell: (h: Holiday) => h.name },
           { header: "Paid", cell: (h: Holiday) => (h.paid ? "Yes" : "No") },
           { header: "Applies to", cell: (h: Holiday) => employerName(h.legal_employer_id) },
@@ -473,8 +517,8 @@ function HolidaysSection({ configure }: { configure: boolean }) {
 
       {configure && (
         <>
-          <form className="form" style={{ marginTop: 20 }} onSubmit={submitAdd}>
-            <h2>Add a holiday</h2>
+          <Drawer open={adding} onClose={closeAdd} title="Add a holiday">
+          <form className="form" onSubmit={submitAdd}>
             <ErrorBanner error={add.error ? errorText(add.error) : null} />
             <div className="row">
               <Field label="Date">
@@ -492,39 +536,39 @@ function HolidaysSection({ configure }: { configure: boolean }) {
                   {employers.data?.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
                 </select>
               </label>
-              <label className="field">
-                <span>
-                  <input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} style={{ width: "auto", marginRight: 6 }} />
-                  Paid
-                </span>
-              </label>
             </div>
-            <button type="submit" disabled={add.isPending || date === "" || name.trim() === ""}>Add holiday</button>
+            <label className="field check">
+              <input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} />
+              <span>Paid</span>
+            </label>
+            <div className="form-actions">
+              <button type="submit" disabled={add.isPending || date === "" || name.trim() === ""}>Add holiday</button>
+              <Button variant="secondary" onClick={closeAdd}>Cancel</Button>
+            </div>
           </form>
+          </Drawer>
 
-          <div className="form" style={{ marginTop: 20 }}>
-            <h2>Federal holidays</h2>
+          <Section title="Federal holidays" description={`Add the US federal holidays for ${year} to one legal employer.`}>
             <ErrorBanner error={federal.error ? errorText(federal.error) : null} />
-            <div className="row">
-              <label className="field">
-                <span>Legal employer</span>
+            {federalMessage && <Alert tone="success">{federalMessage}</Alert>}
+            <div className="toolbar">
+              <Field label="Legal employer">
                 <select value={federalEmployer} onChange={(e) => setFederalEmployer(e.target.value)}>
                   <option value="">Choose a legal employer</option>
                   {employers.data?.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
                 </select>
-              </label>
+              </Field>
+              <Button
+                variant="secondary"
+                disabled={federal.isPending || federalEmployer === ""}
+                onClick={() => federal.mutate()}
+              >
+                Add federal holidays for {year}
+              </Button>
             </div>
-            {federalMessage && <p className="muted">{federalMessage}</p>}
-            <button
-              type="button"
-              disabled={federal.isPending || federalEmployer === ""}
-              onClick={() => federal.mutate()}
-            >
-              Add federal holidays for {year}
-            </button>
-          </div>
+          </Section>
         </>
       )}
-    </section>
+    </>
   );
 }

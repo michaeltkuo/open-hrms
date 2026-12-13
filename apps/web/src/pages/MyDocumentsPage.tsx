@@ -2,7 +2,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { get, getToken } from "../lib/api";
 import type { WorkerDocument, Worker } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { Download } from "lucide-react";
+import { ErrorBanner, PageHeader, Table, humanize } from "../components/ui";
 
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
@@ -40,7 +41,7 @@ export function MyDocumentsPage() {
 
   return (
     <div className="worker-portal">
-      <PageHeader title="My documents" />
+      <PageHeader title="My documents" back={{ to: "/me", label: "My home" }} description="Files on record for you." />
       <ErrorBanner error={worker.error ?? docs.error ?? download.error} />
       {docs.isPending && workerId !== undefined && <p className="muted">Loading documents…</p>}
       {docs.data && (
@@ -49,14 +50,14 @@ export function MyDocumentsPage() {
           empty="No documents on file yet."
           columns={[
             { header: "Title", cell: (d) => d.title },
-            { header: "Category", cell: (d) => d.category.replace(/_/g, " ") },
+            { header: "Category", cell: (d) => humanize(d.category) },
             { header: "Uploaded", cell: (d) => formatDate(d.created_at) },
             { header: "Expires", cell: (d) => (d.expires_on ? formatDay(d.expires_on) : "") },
             {
               header: "File",
               cell: (d) => (
-                <button className="link" disabled={download.isPending} onClick={() => download.mutate(d)}>
-                  Download {d.filename}
+                <button className="link inline" disabled={download.isPending} onClick={() => download.mutate(d)}>
+                  <Download size={14} aria-hidden /> Download {d.filename}
                 </button>
               ),
             },

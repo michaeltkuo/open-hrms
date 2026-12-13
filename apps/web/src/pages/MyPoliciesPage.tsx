@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post, ApiError } from "../lib/api";
 import type { MyPolicy, PolicyAcknowledgeInput } from "../lib/types";
-import { ErrorBanner, Field, PageHeader } from "../components/ui";
+import { ScrollText } from "lucide-react";
+import { EmptyState, ErrorBanner, Field, PageHeader, StatusBadge } from "../components/ui";
 
 /** Same wording as the server's e-signature consent (crates/core/src/signatures.rs CONSENT_TEXT). */
 const ESIGN_CONSENT =
@@ -18,10 +19,14 @@ export function MyPoliciesPage() {
 
   return (
     <div className="worker-portal">
-      <PageHeader title="My policies" />
+      <PageHeader
+        title="My policies"
+        back={{ to: "/me", label: "My home" }}
+        description="Read each policy and acknowledge the current version."
+      />
       <ErrorBanner error={policies.error} />
       {policies.isPending && <p className="muted">Loading policies…</p>}
-      {policies.data && rows.length === 0 && <p className="muted">No policies to read yet.</p>}
+      {policies.data && rows.length === 0 && <EmptyState icon={ScrollText} title="No policies to read yet." />}
       {rows.map((p) => (
         <PolicyCard key={p.policy_id} policy={p} />
       ))}
@@ -62,7 +67,11 @@ function PolicyCard({ policy }: { policy: MyPolicy }) {
         <h2>
           {policy.title} <span className="muted">v{policy.version}</span>
         </h2>
-        {acknowledged && <span className="banner ok">Acknowledged {formatDate(policy.acknowledged_at ?? "")}</span>}
+        {acknowledged ? (
+          <StatusBadge status="acknowledged" label={`Acknowledged ${formatDate(policy.acknowledged_at ?? "")}`} />
+        ) : (
+          <StatusBadge status="pending" label="To acknowledge" />
+        )}
       </div>
       <iframe title={policy.title} className="policy-body" srcDoc={policy.html} sandbox="" />
       {!acknowledged && (
@@ -83,13 +92,11 @@ function PolicyCard({ policy }: { policy: MyPolicy }) {
               </label>
             </>
           )}
-          <div className="row actions">
+          <div className="form-actions">
             <button
               type="submit"
               disabled={
-                acknowledge.isPending ||
-                !agreed ||
-                (policy.requires_signature && (!esign || typedName.trim() === ""))
+                acknowledge.isPending || !agreed || (policy.requires_signature && (!esign || typedName.trim() === ""))
               }
             >
               {acknowledge.isPending ? "Saving…" : "Acknowledge"}

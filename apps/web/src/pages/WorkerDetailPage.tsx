@@ -1,14 +1,9 @@
-import { AgreementsPanel } from "../components/AgreementsPanel";
-import { OnboardingPanel } from "../components/OnboardingPanel";
-import { TimeOffPanel } from "../components/TimeOffPanel";
-import { PerformancePanel } from "../components/PerformancePanel";
-import { CorrectivePanel } from "../components/CorrectivePanel";
-import { TrainingPanel } from "../components/TrainingPanel";
-import { OffboardingPanel } from "../components/OffboardingPanel";
-/** Worker detail: profile (PATCH), employment summary, personnel action history and request form, and a hidden sensitive-data panel. */
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+/** Worker detail: summary, then tabs for profile and history, pay, time off, onboarding, performance, training and
+ * offboarding. Profile edits (PATCH) and personnel action requests open in drawers; sensitive data stays hidden until revealed. */
+import { useState, type ReactNode } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Eye, FilePen, Pencil } from "lucide-react";
 import { ApiError, api, get, patch, post } from "../lib/api";
 import type {
   ActionType,
@@ -29,67 +24,221 @@ import type {
   WorkerType,
   WorkLocation,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, US_STATES } from "../components/ui";
+import {
+  Alert,
+  Avatar,
+  Badge,
+  Button,
+  DescriptionList,
+  Drawer,
+  ErrorBanner,
+  Field,
+  PageHeader,
+  Section,
+  StatusBadge,
+  Tabs,
+  US_STATES,
+  humanize,
+} from "../components/ui";
+import { AgreementsPanel } from "../components/AgreementsPanel";
+import { OnboardingPanel } from "../components/OnboardingPanel";
+import { TimeOffPanel, canReadTimeOff, useCurrentUser } from "../components/TimeOffPanel";
+import { PerformancePanel, feedbackNotesQuery } from "../components/PerformancePanel";
+import { CorrectivePanel, correctiveActionsQuery } from "../components/CorrectivePanel";
+import { TrainingPanel, trainingStandingQuery } from "../components/TrainingPanel";
+import { OffboardingPanel, offboardingCasesQuery } from "../components/OffboardingPanel";
 import { workerName } from "./WorkersPage";
 import { ACTION_LABELS, ACTION_TYPES, ActionsTable, ALLOWED_FIELDS, DEFAULT_STATUS } from "./PersonnelActionsPage";
 
-const words = (s: string) => s.replace(/_/g, " ");
 const orNull = (s: string) => (s.trim() === "" ? null : s.trim());
+const isForbidden = (e: unknown) => e instanceof ApiError && e.status === 403;
+
+type TabKey = "overview" | "pay" | "time-off" | "onboarding" | "performance" | "training" | "offboarding";
 
 export function WorkerDetailPage() {
   const { id = "" } = useParams();
   const worker = useQuery({ queryKey: ["worker", id], queryFn: () => get<Worker>(`/workers/${id}`), enabled: !!id });
   const employers = useQuery({ queryKey: ["legal-employers"], queryFn: () => get<LegalEmployer[]>("/legal-employers") });
   const locations = useQuery({ queryKey: ["work-locations"], queryFn: () => get<WorkLocation[]>("/work-locations") });
+  const departments = useQuery({ queryKey: ["departments"], queryFn: () => get<Department[]>("/departments") });
+  const workers = useQuery({ queryKey: ["workers"], queryFn: () => get<Worker[]>("/workers") });
 
-  if (worker.error) return <><PageHeader title="Worker" /><ErrorBanner error={worker.error} /></>;
+  // Same queries the panels run (deduplicated by key), used only to hide tabs the API forbids.
+  const me = useCurrentUser();
+  const notes = useQuery({ ...feedbackNotesQuery(id), enabled: !!id });
+  const corrective = useQuery({ ...correctiveActionsQuery(id), enabled: !!id });
+  const training = useQuery({ ...trainingStandingQuery(id), enabled: !!id });
+  const offboarding = useQuery({ ...offboardingCasesQuery(id), enabled: !!id });
+
+  const [params, setParams] = useSearchParams();
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const [requested, setRequested] = useState(false);
+
+  if (worker.error) return <><PageHeader title="Worker" back={{ to: "/workers", label: "Workers" }} /><ErrorBanner error={worker.error} /></>;
   if (!worker.data) return <p className="muted">Loading…</p>;
   const w = worker.data;
   const employer = employers.data?.find((e) => e.id === w.legal_employer_id)?.name ?? "—";
   const location = locations.data?.find((l) => l.id === w.home_location_id)?.name ?? "—";
+  const department = departments.data?.find((d) => d.id === w.department_id)?.name ?? "—";
+  const managerRow = workers.data?.find((m) => m.id === w.manager_id);
+  const manager = managerRow ? <Link to={`/workers/${managerRow.id}`}>{workerName(managerRow)}</Link> : "—";
+
+  const tabs: { key: TabKey; label: string; show: boolean }[] = [
+    { key: "overview", label: "Overview", show: true },
+    { key: "pay", label: "Pay", show: true },
+    { key: "time-off", label: "Time off", show: canReadTimeOff(me.data, w.id) },
+    { key: "onboarding", label: "Onboarding", show: true },
+    { key: "performance", label: "Performance", show: !(isForbidden(notes.error) && isForbidden(corrective.error)) },
+    { key: "training", label: "Training", show: !isForbidden(training.error) },
+    { key: "offboarding", label: "Offboarding", show: !isForbidden(offboarding.error) },
+  ];
+  const visible = tabs.filter((t) => t.show);
+  const requestedTab = params.get("tab");
+  const tab: TabKey = visible.find((t) => t.key === requestedTab)?.key ?? "overview";
+  const setTab = (k: TabKey) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (k === "overview") next.delete("tab");
+        else next.set("tab", k);
+        return next;
+      },
+      { replace: true },
+    );
+
+  const facts: [ReactNode, ReactNode][] = [
+    ["Type", humanize(w.worker_type)],
+    [w.worker_type === "contractor" ? "Contracting entity" : "Legal employer", employer],
+    ["Home location", location],
+    ["Department", department],
+    ["Manager", manager],
+    ...(w.worker_type === "employee"
+      ? ([["FLSA status", w.flsa_status ? humanize(w.flsa_status) : "—"]] as [ReactNode, ReactNode][])
+      : ([
+          ["Contractor is", w.contractor_entity ? humanize(w.contractor_entity) : "—"],
+          ["Business name", w.business_name ?? "—"],
+        ] as [ReactNode, ReactNode][])),
+    ["Start date", w.start_date ?? "—"],
+    ["End date", w.end_date ?? "—"],
+    ["TIN (last 4)", w.tin_last4 ? `•••• ${w.tin_last4}` : "—"],
+  ];
+
+  /** Every panel stays mounted so its form state and queries survive tab switches; only the active one is shown. */
+  const panel = (key: TabKey, children: ReactNode) => (
+    <div role="tabpanel" hidden={tab !== key}>
+      {children}
+    </div>
+  );
 
   return (
     <>
-      <PageHeader title={workerName(w)} />
-      <div className="card">
-        <h2>Employment</h2>
-        <dl className="summary">
-          <dt>Type</dt><dd>{words(w.worker_type)}</dd>
-          <dt>Status</dt><dd>{words(w.status)}</dd>
-          <dt>{w.worker_type === "contractor" ? "Contracting entity" : "Legal employer"}</dt><dd>{employer}</dd>
-          <dt>Home location</dt><dd>{location}</dd>
-          {w.worker_type === "employee" ? (
-            <><dt>FLSA status</dt><dd>{w.flsa_status ? words(w.flsa_status) : "—"}</dd></>
-          ) : (
-            <>
-              <dt>Contractor is</dt><dd>{w.contractor_entity ? words(w.contractor_entity) : "—"}</dd>
-              <dt>Business name</dt><dd>{w.business_name ?? "—"}</dd>
-            </>
-          )}
-          <dt>Start date</dt><dd>{w.start_date ?? "—"}</dd>
-          <dt>End date</dt><dd>{w.end_date ?? "—"}</dd>
-          <dt>TIN (last 4)</dt><dd>{w.tin_last4 ? `•••• ${w.tin_last4}` : "—"}</dd>
-        </dl>
-        <p className="muted">
-          Status and employment changes are requested with the form below. They take effect on their effective date once
-          approved. All requests are listed under <Link to="/personnel-actions">Personnel actions</Link>.
-        </p>
+      <PageHeader
+        title={workerName(w)}
+        back={{ to: "/workers", label: "Workers" }}
+        action={
+          <>
+            <Button variant="secondary" icon={Pencil} onClick={() => setEditingProfile(true)}>Edit profile</Button>
+            <Button icon={FilePen} onClick={() => { setRequested(false); setRequesting(true); }}>Request change</Button>
+          </>
+        }
+      />
+      {requested && (
+        <Alert tone="success">
+          Request submitted. It takes effect on its effective date once approved. See{" "}
+          <Link to="/personnel-actions">Personnel actions</Link>.
+        </Alert>
+      )}
+
+      <Section>
+        <div className="inline mb-4">
+          <Avatar name={workerName(w)} size="lg" />
+          <div>
+            <div className="inline">
+              <StatusBadge status={w.status} />
+              <Badge dot={false}>{humanize(w.worker_type)}</Badge>
+            </div>
+            {w.email && <div className="subtle mt-2">{w.email}</div>}
+          </div>
+        </div>
+        <DescriptionList layout="grid" items={facts} />
+      </Section>
+
+      <div className="mt-6">
+        <Tabs label="Worker sections" tabs={visible.map(({ key, label }) => ({ key, label }))} value={tab} onChange={setTab} />
       </div>
 
-      <HistoryCard workerId={w.id} />
-      <RequestChangeForm worker={w} />
+      {panel(
+        "overview",
+        <div className="stack">
+          <ProfileSummary worker={w} onEdit={() => setEditingProfile(true)} />
+          <HistoryCard workerId={w.id} />
+          <SensitivePanel workerId={w.id} />
+        </div>,
+      )}
+      {panel("pay", <AgreementsPanel workerId={w.id} workerType={w.worker_type} />)}
+      {panel("time-off", <TimeOffPanel workerId={w.id} />)}
+      {panel("onboarding", <OnboardingPanel workerId={w.id} />)}
+      {panel(
+        "performance",
+        <div className="stack">
+          <PerformancePanel workerId={w.id} />
+          <CorrectivePanel workerId={w.id} />
+        </div>,
+      )}
+      {panel("training", <TrainingPanel workerId={w.id} />)}
+      {panel("offboarding", <OffboardingPanel workerId={w.id} />)}
 
-      {/* Keyed on updated_at so the form re-initializes from the server after each save. */}
-      <AgreementsPanel workerId={w.id} workerType={w.worker_type} />
-      <OnboardingPanel workerId={w.id} />
-      <TimeOffPanel workerId={w.id} />
-      <PerformancePanel workerId={w.id} />
-      <CorrectivePanel workerId={w.id} />
-      <TrainingPanel workerId={w.id} />
-      <OffboardingPanel workerId={w.id} />
-      <ProfileForm key={w.updated_at} worker={w} />
-      <SensitivePanel workerId={w.id} />
+      <Drawer open={editingProfile} onClose={() => setEditingProfile(false)} title="Edit profile" wide>
+        {/* Keyed on updated_at so the form re-initializes from the server after each save. */}
+        <ProfileForm key={w.updated_at} worker={w} onDone={() => setEditingProfile(false)} />
+      </Drawer>
+      <Drawer
+        open={requesting}
+        onClose={() => setRequesting(false)}
+        title="Request a change"
+        description="Takes effect on its effective date once approved."
+        wide
+      >
+        <RequestChangeForm
+          worker={w}
+          onDone={() => {
+            setRequesting(false);
+            setRequested(true);
+          }}
+          onCancel={() => setRequesting(false)}
+        />
+      </Drawer>
     </>
+  );
+}
+
+/** Read-only contact details; editing opens the profile drawer. */
+function ProfileSummary({ worker: w, onEdit }: { worker: Worker; onEdit: () => void }) {
+  const legal = [w.legal_first_name, w.legal_middle_name, w.legal_last_name].filter(Boolean).join(" ");
+  const a = w.address;
+  const address = a ? (
+    <>
+      {a.line1}
+      {a.line2 && <>, {a.line2}</>}
+      <br />
+      {a.city}, {a.state} {a.postal_code}
+    </>
+  ) : (
+    "—"
+  );
+  return (
+    <Section title="Profile" action={<Button variant="secondary" size="sm" icon={Pencil} onClick={onEdit}>Edit</Button>}>
+      <DescriptionList
+        items={[
+          ["Legal name", legal],
+          ["Preferred name", w.preferred_name ?? "—"],
+          ["Email", w.email ?? "—"],
+          ["Phone", w.phone ?? "—"],
+          ["Address", address],
+        ]}
+      />
+    </Section>
   );
 }
 
@@ -99,11 +248,13 @@ function HistoryCard({ workerId }: { workerId: string }) {
     queryFn: () => get<PersonnelAction[]>(`/workers/${workerId}/history`),
   });
   return (
-    <div className="card">
-      <h2>History</h2>
+    <Section
+      title="History"
+      description={<>Status and employment changes. All requests are under <Link to="/personnel-actions">Personnel actions</Link>.</>}
+    >
       <ErrorBanner error={history.error} />
       <ActionsTable rows={history.data ?? []} empty="No personnel actions for this worker yet." />
-    </div>
+    </Section>
   );
 }
 
@@ -201,7 +352,7 @@ function nullable<T extends string>(v: string): T | null | undefined {
   return v === CLEAR ? null : (v as T);
 }
 
-function RequestChangeForm({ worker: w }: { worker: Worker }) {
+function RequestChangeForm({ worker: w, onDone, onCancel }: { worker: Worker; onDone: () => void; onCancel: () => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<RequestForm>(() => initialForm(w, "role_change"));
   const employers = useQuery({ queryKey: ["legal-employers"], queryFn: () => get<LegalEmployer[]>("/legal-employers") });
@@ -231,6 +382,7 @@ function RequestChangeForm({ worker: w }: { worker: Worker }) {
       setForm((f) => initialForm(w, f.action_type, { effective_date: today(), reason_code: "", notes: "" }));
       qc.invalidateQueries({ queryKey: ["personnel-actions"] });
       qc.invalidateQueries({ queryKey: ["worker-history", w.id] });
+      onDone();
     },
   });
 
@@ -250,10 +402,8 @@ function RequestChangeForm({ worker: w }: { worker: Worker }) {
   );
 
   return (
-    <form className="card form" onSubmit={(e) => { e.preventDefault(); submit.mutate(); }}>
-      <h2>Request a change</h2>
+    <form className="form" onSubmit={(e) => { e.preventDefault(); submit.mutate(); }}>
       <ErrorBanner error={err} />
-      {submit.isSuccess && <small className="muted">Request submitted. It takes effect on its effective date once approved.</small>}
       <div className="row">
         <Field label="Action" error={err?.field("action_type")}>
           <select value={form.action_type} onChange={(e) => changeType(e.target.value as ActionType)}>
@@ -274,7 +424,7 @@ function RequestChangeForm({ worker: w }: { worker: Worker }) {
       {has("status") && (
         <Field label="Status" error={err?.field("change.status")}>
           <select value={form.status} onChange={(e) => set({ status: e.target.value })}>
-            {WORKER_STATUSES.map((s) => <option key={s} value={s}>{words(s)}</option>)}
+            {WORKER_STATUSES.map((s) => <option key={s} value={s}>{humanize(s)}</option>)}
           </select>
         </Field>
       )}
@@ -340,12 +490,15 @@ function RequestChangeForm({ worker: w }: { worker: Worker }) {
       <Field label="Notes (optional)" error={err?.field("notes")}>
         <textarea rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} />
       </Field>
-      <button type="submit" disabled={submit.isPending}>Submit request</button>
+      <div className="form-actions">
+        <button type="submit" disabled={submit.isPending}>Submit request</button>
+        <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+      </div>
     </form>
   );
 }
 
-function ProfileForm({ worker: w }: { worker: Worker }) {
+function ProfileForm({ worker: w, onDone }: { worker: Worker; onDone: () => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState({
     legal_first_name: w.legal_first_name,
@@ -374,13 +527,13 @@ function ProfileForm({ worker: w }: { worker: Worker }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["worker", w.id] });
       qc.invalidateQueries({ queryKey: ["workers"] });
+      onDone();
     },
   });
   const err = save.error instanceof ApiError ? save.error : null;
 
   return (
-    <form className="card form" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-      <h2>Profile</h2>
+    <form className="form" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
       {err && !err.fields.length && <ErrorBanner error={err} />}
       <div className="row">
         <Field label="Legal first name" error={err?.field("legal_first_name")}>
@@ -420,7 +573,10 @@ function ProfileForm({ worker: w }: { worker: Worker }) {
           <input value={form.address.postal_code} onChange={(e) => setAddr("postal_code", e.target.value)} />
         </Field>
       </div>
-      <button type="submit" disabled={save.isPending}>Save profile</button>
+      <div className="form-actions">
+        <button type="submit" disabled={save.isPending}>Save profile</button>
+        <Button variant="secondary" onClick={onDone}>Cancel</Button>
+      </div>
     </form>
   );
 }
@@ -433,20 +589,19 @@ function SensitivePanel({ workerId }: { workerId: string }) {
     enabled: revealed,
   });
 
-  if (!revealed) {
-    return (
-      <div className="card">
-        <h2>Sensitive data</h2>
-        <button onClick={() => setRevealed(true)}>Reveal</button>
-      </div>
-    );
-  }
   return (
-    <div className="card">
-      <h2>Sensitive data</h2>
-      <ErrorBanner error={data.error} />
-      {data.data ? <SensitiveForm workerId={workerId} initial={data.data} /> : <p className="muted">Loading…</p>}
-    </div>
+    <Section
+      title="Sensitive data"
+      description="Tax ID, date of birth and bank details."
+      action={!revealed && <Button variant="secondary" size="sm" icon={Eye} onClick={() => setRevealed(true)}>Reveal</Button>}
+    >
+      {revealed && (
+        <>
+          <ErrorBanner error={data.error} />
+          {data.data ? <SensitiveForm workerId={workerId} initial={data.data} /> : <p className="muted">Loading…</p>}
+        </>
+      )}
+    </Section>
   );
 }
 
@@ -505,8 +660,10 @@ function SensitiveForm({ workerId, initial }: { workerId: string; initial: Sensi
           <input value={form.bank_account} onChange={(e) => setForm({ ...form, bank_account: e.target.value })} />
         </Field>
       </div>
-      <button type="submit" disabled={save.isPending}>Save sensitive data</button>
-      {save.isSuccess && <small className="muted">Saved.</small>}
+      <div className="form-actions">
+        <button type="submit" disabled={save.isPending}>Save sensitive data</button>
+        {save.isSuccess && <small className="muted">Saved.</small>}
+      </div>
     </form>
   );
 }

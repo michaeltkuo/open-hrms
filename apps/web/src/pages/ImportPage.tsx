@@ -3,13 +3,19 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../lib/api";
 import type { ImportProfile, ImportReport, ImportRequest, ImportRowStatus, LegalEmployer, WorkerType } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Button, ErrorBanner, Field, PageHeader, Section, StatusBadge, Table } from "../components/ui";
 
 const ROW_LABEL: Record<ImportRowStatus, string> = {
   created: "Created",
   would_create: "Would create",
   duplicate: "Duplicate",
   error: "Error",
+};
+const ROW_TONE: Record<ImportRowStatus, "success" | "info" | "warning" | "danger"> = {
+  created: "success",
+  would_create: "info",
+  duplicate: "warning",
+  error: "danger",
 };
 
 /** A profile is sent by its saved id, or by name when it is built in (no id). */
@@ -92,10 +98,11 @@ export function ImportPage() {
 
   return (
     <>
-      <PageHeader title="Import workers" />
+      <PageHeader title="Import workers" description="Check a CSV file first, then import it for real." />
       <ErrorBanner error={profiles.error ?? employers.error ?? run.error ?? localError} />
-      <form className="card form" onSubmit={(e) => e.preventDefault()}>
-        <h2>Import from CSV</h2>
+      <Section title="Import from CSV">
+      <form className="form" onSubmit={(e) => e.preventDefault()}>
+        <div className="row">
         <Field label="Column profile">
           <select value={profile} onChange={(e) => setChosenProfile(e.target.value)}>
             {profileList.map((p) => (
@@ -115,36 +122,34 @@ export function ImportPage() {
             ))}
           </select>
         </Field>
+        </div>
         <Field label="Default worker type">
           <select value={workerType} onChange={(e) => setWorkerType(e.target.value as WorkerType)}>
             <option value="employee">Employee</option>
             <option value="contractor">Contractor</option>
           </select>
         </Field>
-        <label className="field">
-          <span>
-            <input type="checkbox" checked={hireStarted} onChange={(e) => setHireStarted(e.target.checked)} /> Hire workers whose
-            start date has passed
-          </span>
+        <label className="field check">
+          <input type="checkbox" checked={hireStarted} onChange={(e) => setHireStarted(e.target.checked)} />
+          <span>Hire workers whose start date has passed</span>
         </label>
-        <Field label="CSV file">
+        <Field label="CSV file" hint={fileName ? `Loaded ${fileName}` : undefined}>
           <input type="file" accept=".csv,text/csv" onChange={(e) => readFile(e.target.files?.[0])} />
         </Field>
-        {fileName && <p className="muted">Loaded {fileName}</p>}
-        <div className="row">
-          <button type="button" onClick={checkFile} disabled={run.isPending}>
+        <div className="form-actions">
+          <Button variant="secondary" onClick={checkFile} disabled={run.isPending}>
             Check file
-          </button>
+          </Button>
           <button type="button" onClick={importFile} disabled={run.isPending}>
             Import
           </button>
         </div>
       </form>
+      </Section>
 
       {report && (
-        <div className="card">
-          <h2>{report.dry_run ? "Check results" : "Import results"}</h2>
-          <p>
+        <Section title={report.dry_run ? "Check results" : "Import results"}>
+          <p className="mt-0">
             {report.dry_run
               ? `Nothing was saved. ${report.rows.filter((r) => r.status === "would_create").length} row(s) would be created.`
               : `${report.created} worker(s) created.`}{" "}
@@ -155,16 +160,16 @@ export function ImportPage() {
             rows={report.rows}
             empty="The file has no data rows."
             columns={[
-              { header: "Row", cell: (r) => r.row },
+              { header: "Row", align: "right", cell: (r) => r.row },
               { header: "Name", cell: (r) => r.name },
-              { header: "Status", cell: (r) => ROW_LABEL[r.status] },
+              { header: "Status", cell: (r) => <StatusBadge status={r.status} label={ROW_LABEL[r.status]} tone={ROW_TONE[r.status]} /> },
               {
                 header: "Errors",
                 cell: (r) => r.errors.map((x) => `${x.field}: ${x.message}`).join("; ") || "—",
               },
             ]}
           />
-        </div>
+        </Section>
       )}
     </>
   );

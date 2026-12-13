@@ -16,7 +16,7 @@ import type {
   Uuid,
   WorkLocation,
 } from "../lib/types";
-import { ErrorBanner, Field } from "./ui";
+import { Button, ErrorBanner, Field, humanize } from "./ui";
 
 /** Roles that may create, change and publish schedules (Permission::SchedulesWrite). */
 const WRITE_ROLES: AccessRole[] = ["owner", "hr_admin", "manager"];
@@ -126,7 +126,8 @@ interface ShiftFormProps {
 
 const PAY_BASES: PayBasis[] = ["hourly", "per_shift", "per_event", "daily", "salary", "project_fee"];
 
-/** Form to create one shift. Local times are read in the chosen location's time zone and sent as UTC. */
+/** Form to create one shift. Local times are read in the chosen location's time zone and sent as UTC.
+ * Render it inside a Drawer titled "New shift". */
 export function ShiftForm({ locations, roles, events, defaults, onSaved, onCancel }: ShiftFormProps) {
   const qc = useQueryClient();
   const [eventId, setEventId] = useState<Uuid | "">(defaults?.event_id ?? "");
@@ -183,13 +184,12 @@ export function ShiftForm({ locations, roles, events, defaults, onSaved, onCance
 
   return (
     <form
-      className="card form shift-form"
+      className="form shift-form"
       onSubmit={(e) => {
         e.preventDefault();
         submit();
       }}
     >
-      <h2>New shift</h2>
       <ErrorBanner error={localError ?? save.error} />
       <div className="row">
         <Field label="Event (optional)" error={fieldError("event_id")}>
@@ -242,7 +242,7 @@ export function ShiftForm({ locations, roles, events, defaults, onSaved, onCance
             <select value={basis} onChange={(e) => setBasis(e.target.value as PayBasis)}>
               {PAY_BASES.map((b) => (
                 <option key={b} value={b}>
-                  {b.replace(/_/g, " ")}
+                  {humanize(b)}
                 </option>
               ))}
             </select>
@@ -252,13 +252,13 @@ export function ShiftForm({ locations, roles, events, defaults, onSaved, onCance
           </Field>
         </div>
       )}
-      <div className="row actions">
+      <div className="form-actions">
         <button type="submit" disabled={save.isPending}>
           {save.isPending ? "Saving…" : "Create shift"}
         </button>
-        <button type="button" className="link" onClick={onCancel}>
+        <Button variant="secondary" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   );

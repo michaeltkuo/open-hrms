@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, patch, post } from "../lib/api";
 import type { NewPolicy, Policy, PolicyAcknowledgementStatus, UpdatePolicy, WorkerType } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Alert, Button, Drawer, ErrorBanner, Field, PageHeader, Section, StatusBadge, Table } from "../components/ui";
 
 const WORKER_TYPES: { value: WorkerType; label: string }[] = [
   { value: "employee", label: "Employees" },
@@ -56,13 +57,24 @@ export function PoliciesPage() {
     enabled: editing !== null,
   });
 
+  const [open, setOpen] = useState(false);
+
   const startEdit = (p: Policy) => {
     setEditing(p);
     setForm(formFrom(p));
     setNotice(null);
     setActionError(null);
+    setOpen(true);
   };
   const startNew = () => {
+    setEditing(null);
+    setForm(emptyForm);
+    setNotice(null);
+    setActionError(null);
+    setOpen(true);
+  };
+  const close = () => {
+    setOpen(false);
     setEditing(null);
     setForm(emptyForm);
     setNotice(null);
@@ -126,112 +138,132 @@ export function PoliciesPage() {
 
   return (
     <>
-      <PageHeader title="Policies" action={<button type="button" onClick={startNew}>New policy</button>} />
+      <PageHeader
+        title="Policies"
+        description="Handbook policies workers read and acknowledge."
+        action={<Button icon={Plus} onClick={startNew}>New policy</Button>}
+      />
       <ErrorBanner error={list.error} />
-      {notice && <div className="banner notice">{notice}</div>}
-      {actionError !== null && !err && <ErrorBanner error={actionError} />}
       <Table
         rows={list.data ?? []}
-        empty="No policies yet. Create one below."
+        empty="No policies yet."
+        emptyAction={<Button variant="secondary" icon={Plus} onClick={startNew}>New policy</Button>}
         columns={[
           { header: "Title", cell: (p) => p.title },
-          { header: "Version", cell: (p) => (p.version === 0 ? "Unpublished" : `v${p.version}`) },
-          { header: "Status", cell: (p) => p.status },
+          { header: "Version", cell: (p) => (p.version === 0 ? <span className="subtle">Unpublished</span> : `v${p.version}`) },
+          { header: "Status", cell: (p) => <StatusBadge status={p.status} /> },
           { header: "Applies to", cell: (p) => typeLabel(p.worker_types) },
-          { header: "Required at onboarding", cell: (p) => (p.required_at_onboarding ? "Yes" : "No") },
-          { header: "Signature", cell: (p) => (p.requires_signature ? "Yes" : "No") },
-          { header: "", cell: (p) => <button className="link" onClick={() => startEdit(p)}>Edit</button> },
+          { header: "Required at onboarding", cell: (p) => (p.required_at_onboarding ? "Yes" : <span className="subtle">No</span>) },
+          { header: "Signature", cell: (p) => (p.requires_signature ? "Yes" : <span className="subtle">No</span>) },
+          {
+            header: "",
+            cell: (p) => (
+              <div className="row-actions">
+                <button className="link" onClick={() => startEdit(p)}>Edit</button>
+              </div>
+            ),
+          },
         ]}
       />
 
-      <form
-        className="card form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setNotice(null);
-          setActionError(null);
-          save.mutate();
-        }}
-      >
-        <h2>{editing ? `Edit ${editing.title}` : "New policy"}</h2>
-        {err && !err.fields.length && <ErrorBanner error={err} />}
-        {err && err.fields.length > 0 && (
-          <ul className="error">
-            {err.fields.map((f) => (
-              <li key={`${f.field}-${f.message}`}>
-                {f.field}: {f.message}
-              </li>
-            ))}
-          </ul>
-        )}
-        <Field label="Title" error={err?.field("title")}>
-          <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-        </Field>
-        <Field label="Body" error={err?.field("body")}>
-          <textarea rows={12} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
-        </Field>
-        <fieldset className="checks">
-          <legend>Applies to</legend>
-          {WORKER_TYPES.map((t) => (
-            <label key={t.value} className="field check">
-              <input type="checkbox" checked={form.workerTypes.includes(t.value)} onChange={() => toggleType(t.value)} />
-              <span>{t.label}</span>
+      <Drawer open={open} onClose={close} wide title={editing ? `Edit ${editing.title}` : "New policy"}>
+        <div className="stack">
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setNotice(null);
+              setActionError(null);
+              save.mutate();
+            }}
+          >
+            {notice && <Alert tone="success">{notice}</Alert>}
+            {actionError !== null && !err && <ErrorBanner error={actionError} />}
+            {err && !err.fields.length && <ErrorBanner error={err} />}
+            {err && err.fields.length > 0 && (
+              <Alert tone="danger">
+                <ul className="mt-0">
+                  {err.fields.map((f) => (
+                    <li key={`${f.field}-${f.message}`}>
+                      {f.field}: {f.message}
+                    </li>
+                  ))}
+                </ul>
+              </Alert>
+            )}
+            <Field label="Title" error={err?.field("title")}>
+              <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            </Field>
+            <Field label="Body" error={err?.field("body")}>
+              <textarea rows={12} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
+            </Field>
+            <fieldset className="checks">
+              <legend>Applies to</legend>
+              {WORKER_TYPES.map((t) => (
+                <label key={t.value} className="field check">
+                  <input type="checkbox" checked={form.workerTypes.includes(t.value)} onChange={() => toggleType(t.value)} />
+                  <span>{t.label}</span>
+                </label>
+              ))}
+              {err?.field("worker_types") && <small className="error">{err.field("worker_types")}</small>}
+            </fieldset>
+            <label className="field check">
+              <input
+                type="checkbox"
+                checked={form.requiredAtOnboarding}
+                onChange={(e) => setForm({ ...form, requiredAtOnboarding: e.target.checked })}
+              />
+              <span>Required at onboarding (adds an acknowledgement task to new checklists)</span>
             </label>
-          ))}
-          {err?.field("worker_types") && <small className="error">{err.field("worker_types")}</small>}
-        </fieldset>
-        <label className="field check">
-          <input
-            type="checkbox"
-            checked={form.requiredAtOnboarding}
-            onChange={(e) => setForm({ ...form, requiredAtOnboarding: e.target.checked })}
-          />
-          <span>Required at onboarding (adds an acknowledgement task to new checklists)</span>
-        </label>
-        <label className="field check">
-          <input
-            type="checkbox"
-            checked={form.requiresSignature}
-            onChange={(e) => setForm({ ...form, requiresSignature: e.target.checked })}
-          />
-          <span>Requires signature (workers type their legal name)</span>
-        </label>
-        <div className="row-actions">
-          <button type="submit" disabled={saving}>
-            {editing ? "Save changes" : "Create draft"}
-          </button>
-          {editing && (
-            <button type="button" onClick={() => doPublish(editing)} disabled={saving}>
-              Publish version {editing.version + 1}
-            </button>
-          )}
-          {editing && (
-            <button type="button" className="link" onClick={startNew}>
-              Close
-            </button>
-          )}
-        </div>
-      </form>
+            <label className="field check">
+              <input
+                type="checkbox"
+                checked={form.requiresSignature}
+                onChange={(e) => setForm({ ...form, requiresSignature: e.target.checked })}
+              />
+              <span>Requires signature (workers type their legal name)</span>
+            </label>
+            <div className="form-actions">
+              <button type="submit" disabled={saving}>
+                {editing ? "Save changes" : "Create draft"}
+              </button>
+              {editing && (
+                <Button variant="secondary" onClick={() => doPublish(editing)} disabled={saving}>
+                  Publish version {editing.version + 1}
+                </Button>
+              )}
+              <Button variant="ghost" onClick={close}>
+                {editing ? "Close" : "Cancel"}
+              </Button>
+            </div>
+          </form>
 
-      {editing && (
-        <div className="card">
-          <h2>Acknowledgements</h2>
-          {editing.version === 0 ? (
-            <p className="muted">Publish the policy to start collecting acknowledgements.</p>
-          ) : (
-            <p className="muted">Status for version {editing.version}.</p>
+          {editing && (
+            <Section
+              title="Acknowledgements"
+              description={
+                editing.version === 0
+                  ? "Publish the policy to start collecting acknowledgements."
+                  : `Status for version ${editing.version}.`
+              }
+            >
+              {acks.error && <ErrorBanner error={acks.error} />}
+              <Table
+                rows={acks.data ?? []}
+                empty="No applicable workers."
+                columns={[
+                  { header: "Worker", cell: (a) => a.name },
+                  {
+                    header: "Acknowledged",
+                    cell: (a) =>
+                      a.acknowledged_at ? new Date(a.acknowledged_at).toLocaleString("en-US") : <StatusBadge status="pending" />,
+                  },
+                ]}
+              />
+            </Section>
           )}
-          {acks.error && <ErrorBanner error={acks.error} />}
-          <Table
-            rows={acks.data ?? []}
-            empty="No applicable workers."
-            columns={[
-              { header: "Worker", cell: (a) => a.name },
-              { header: "Acknowledged", cell: (a) => (a.acknowledged_at ? new Date(a.acknowledged_at).toLocaleString("en-US") : "Pending") },
-            ]}
-          />
         </div>
-      )}
+      </Drawer>
     </>
   );
 }

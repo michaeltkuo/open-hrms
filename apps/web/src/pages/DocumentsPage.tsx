@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, getToken, post } from "../lib/api";
 import type { DocumentCategory, NewWorkerDocument, Worker, WorkerDocument } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Upload } from "lucide-react";
+import { Badge, Button, Drawer, ErrorBanner, Field, FilterBar, PageHeader, Section, Table } from "../components/ui";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -46,6 +47,7 @@ export function DocumentsPage() {
   const [form, setForm] = useState(emptyForm);
   const [picked, setPicked] = useState<PickedFile | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const params = new URLSearchParams();
@@ -79,6 +81,7 @@ export function DocumentsPage() {
       setForm(emptyForm);
       setPicked(null);
       setLocalError(null);
+      setUploading(false);
       refresh();
     },
   });
@@ -145,36 +148,47 @@ export function DocumentsPage() {
   };
 
   const err = upload.error instanceof ApiError ? upload.error : null;
+  const closeUpload = () => {
+    setUploading(false);
+    setForm(emptyForm);
+    setPicked(null);
+    setLocalError(null);
+    upload.reset();
+  };
   const documentColumns = (withArchive: boolean) => [
     { header: "Title", cell: (d: WorkerDocument) => d.title },
     { header: "Category", cell: (d: WorkerDocument) => categoryLabel(d.category) },
     { header: "Worker", cell: (d: WorkerDocument) => workerName(d.worker_id) },
     { header: "Expires", cell: (d: WorkerDocument) => d.expires_on ?? "—" },
-    { header: "Confidential", cell: (d: WorkerDocument) => (d.confidential ? "Yes" : "No") },
+    {
+      header: "Confidential",
+      cell: (d: WorkerDocument) => (d.confidential ? <Badge tone="warning">Yes</Badge> : <span className="subtle">No</span>),
+    },
     {
       header: "",
       cell: (d: WorkerDocument) => (
-        <>
+        <div className="row-actions">
           <button className="link" onClick={() => download(d)}>Download</button>
           {withArchive && (
-            <>
-              {" "}
-              <button className="link" onClick={() => archive.mutate(d)} disabled={archive.isPending}>
-                Archive
-              </button>
-            </>
+            <button className="link" onClick={() => archive.mutate(d)} disabled={archive.isPending}>
+              Archive
+            </button>
           )}
-        </>
+        </div>
       ),
     },
   ];
 
   return (
     <>
-      <PageHeader title="Documents" />
-      <ErrorBanner error={workers.error ?? documents.error ?? expiring.error ?? archive.error ?? downloadError ?? localError} />
+      <PageHeader
+        title="Documents"
+        description="Worker and company files, with expiry tracking."
+        action={<Button icon={Upload} onClick={() => setUploading(true)}>Upload document</Button>}
+      />
+      <ErrorBanner error={workers.error ?? documents.error ?? expiring.error ?? archive.error ?? downloadError} />
 
-      <div className="row">
+      <FilterBar>
         <Field label="Worker">
           <select value={filterWorker} onChange={(e) => setFilterWorker(e.target.value)}>
             <option value="">All workers</option>
@@ -195,69 +209,73 @@ export function DocumentsPage() {
             ))}
           </select>
         </Field>
-      </div>
+      </FilterBar>
 
       <Table rows={documents.data ?? []} empty="No documents match these filters." columns={documentColumns(true)} />
 
-      <h2>Expiring in 30 days</h2>
-      <Table rows={expiring.data ?? []} empty="Nothing expires in the next 30 days." columns={documentColumns(false)} />
+      <Section title="Expiring in 30 days" className="mt-6">
+        <Table rows={expiring.data ?? []} empty="Nothing expires in the next 30 days." columns={documentColumns(false)} />
+      </Section>
 
-      <form
-        className="card form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        <h2>Upload document</h2>
-        {err && !err.fields.length && <ErrorBanner error={err} />}
-        <Field label="File" error={err?.field("content_base64") ?? err?.field("content_type")}>
-          <input
-            type="file"
-            accept=".pdf,.png,.jpg,.jpeg,.heic,.html,.txt,application/pdf,image/png,image/jpeg,image/heic,text/html,text/plain"
-            onChange={(e) => pickFile(e.target.files?.[0])}
-          />
-        </Field>
-        {picked && <p className="muted">{picked.filename} ({picked.contentType || "unknown type"})</p>}
-        <Field label="Worker" error={err?.field("worker_id")}>
-          <select value={form.workerId} onChange={(e) => setForm({ ...form, workerId: e.target.value })}>
-            <option value="">Organization (no worker)</option>
-            {(workers.data ?? []).map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.legal_first_name} {w.legal_last_name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Category" error={err?.field("category")}>
-          <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as DocumentCategory })}>
-            {CATEGORIES.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Title" error={err?.field("title")}>
-          <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-        </Field>
-        <Field label="Expires on (optional)" error={err?.field("expires_on")}>
-          <input type="date" value={form.expiresOn} onChange={(e) => setForm({ ...form, expiresOn: e.target.value })} />
-        </Field>
-        <label className="field">
-          <span>
+      <Drawer open={uploading} onClose={closeUpload} title="Upload document" description="Files up to 10 MB.">
+        <form
+          className="form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <ErrorBanner error={localError} />
+          {err && !err.fields.length && <ErrorBanner error={err} />}
+          <Field label="File" error={err?.field("content_base64") ?? err?.field("content_type")}>
+            <input
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.heic,.html,.txt,application/pdf,image/png,image/jpeg,image/heic,text/html,text/plain"
+              onChange={(e) => pickFile(e.target.files?.[0])}
+            />
+          </Field>
+          {picked && <p className="muted small mt-0">{picked.filename} ({picked.contentType || "unknown type"})</p>}
+          <Field label="Worker" error={err?.field("worker_id")}>
+            <select value={form.workerId} onChange={(e) => setForm({ ...form, workerId: e.target.value })}>
+              <option value="">Organization (no worker)</option>
+              {(workers.data ?? []).map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.legal_first_name} {w.legal_last_name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Category" error={err?.field("category")}>
+            <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as DocumentCategory })}>
+              {CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Title" error={err?.field("title")}>
+            <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          </Field>
+          <Field label="Expires on (optional)" error={err?.field("expires_on")}>
+            <input type="date" value={form.expiresOn} onChange={(e) => setForm({ ...form, expiresOn: e.target.value })} />
+          </Field>
+          <label className="field check">
             <input
               type="checkbox"
               checked={form.confidential}
               onChange={(e) => setForm({ ...form, confidential: e.target.checked })}
-            />{" "}
-            Confidential (I-9, identity and medical files are always confidential)
-          </span>
-        </label>
-        <button type="submit" disabled={upload.isPending}>
-          Upload
-        </button>
-      </form>
+            />
+            <span>Confidential (I-9, identity and medical files always are)</span>
+          </label>
+          <div className="form-actions">
+            <button type="submit" disabled={upload.isPending}>
+              Upload
+            </button>
+            <Button variant="secondary" onClick={closeUpload}>Cancel</Button>
+          </div>
+        </form>
+      </Drawer>
     </>
   );
 }

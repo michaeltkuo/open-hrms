@@ -15,7 +15,8 @@ import type {
   OneOnOne,
   Worker,
 } from "../lib/types";
-import { ErrorBanner, Field, Table } from "./ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, Section, StatusBadge, Table } from "./ui";
 import { errorText, useCurrentUser } from "./TimeOffPanel";
 
 const WRITE_ROLES: AccessRole[] = ["owner", "hr_admin", "manager"];
@@ -42,14 +43,17 @@ const GOAL_STATUS_LABELS: Record<GoalStatus, string> = {
 const isForbidden = (e: unknown) => e instanceof ApiError && e.status === 403;
 const day = (iso: string) => new Date(iso).toLocaleDateString();
 
+/** The feedback notes query. The worker page reuses it to hide the Performance tab on 403. */
+export const feedbackNotesQuery = (workerId: string) => ({
+  queryKey: ["feedback-notes", workerId],
+  queryFn: () => get<FeedbackNote[]>(`/workers/${workerId}/feedback`),
+});
+
 export function PerformancePanel({ workerId }: { workerId: string }) {
   const qc = useQueryClient();
   const me = useCurrentUser();
   const worker = useQuery({ queryKey: ["worker", workerId], queryFn: () => get<Worker>(`/workers/${workerId}`) });
-  const notes = useQuery({
-    queryKey: ["feedback-notes", workerId],
-    queryFn: () => get<FeedbackNote[]>(`/workers/${workerId}/feedback`),
-  });
+  const notes = useQuery(feedbackNotesQuery(workerId));
   const meetings = useQuery({
     queryKey: ["one-on-ones", workerId],
     queryFn: () => get<OneOnOne[]>(`/workers/${workerId}/one-on-ones`),
@@ -79,6 +83,8 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
   const [checkInProgress, setCheckInProgress] = useState("");
   // The goal whose check-ins are open below the goals table. Its check-ins load only when opened.
   const [openGoal, setOpenGoal] = useState<string | null>(null);
+  // Which create drawer is open.
+  const [drawer, setDrawer] = useState<"note" | "meeting" | "goal" | null>(null);
 
   const refresh = (key: string) => qc.invalidateQueries({ queryKey: [key, workerId] });
 
@@ -88,6 +94,7 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
     onSuccess: () => {
       setNoteBody("");
       setNoteKind("");
+      setDrawer(null);
       refresh("feedback-notes");
     },
   });
@@ -101,6 +108,7 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
       setMeetingShared(false);
       setNextOn("");
       setPendingItems([]);
+      setDrawer(null);
       refresh("one-on-ones");
     },
   });
@@ -118,6 +126,7 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
       setGoalTitle("");
       setGoalDescription("");
       setGoalDue("");
+      setDrawer(null);
       refresh("goals");
     },
   });
@@ -152,256 +161,297 @@ export function PerformancePanel({ workerId }: { workerId: string }) {
   const failure = addNote.error ?? addMeeting.error ?? toggleItem.error ?? addGoal.error ?? setGoalStatus.error ?? checkIn.error;
   const openedGoal = openGoal ? goals.data?.find((g) => g.id === openGoal) : undefined;
 
+  const checkInTarget = checkInGoal ? goals.data?.find((g) => g.id === checkInGoal) : undefined;
+  const closeDrawer = () => {
+    setDrawer(null);
+    addNote.reset();
+    addMeeting.reset();
+    addGoal.reset();
+  };
+  const closeCheckIn = () => {
+    setCheckInGoal(null);
+    checkIn.reset();
+  };
+  const addButton = (kind: "note" | "meeting" | "goal", label: string) =>
+    canWrite && (
+      <Button variant="secondary" size="sm" icon={Plus} onClick={() => setDrawer(kind)}>
+        {label}
+      </Button>
+    );
+
   return (
-    <div className="card">
-      <h2>Performance</h2>
+    <div className="stack">
       <ErrorBanner error={failure ? errorText(failure) : notes.error ?? meetings.error ?? goals.error} />
 
-      <h3>Feedback notes</h3>
-      <Table
-        rows={notes.data ?? []}
-        empty="No feedback notes yet."
-        columns={[
-          { header: "Date", cell: (n: FeedbackNote) => day(n.created_at) },
-          { header: "Kind", cell: (n: FeedbackNote) => NOTE_KIND_LABELS[n.kind] },
-          { header: "Visibility", cell: (n: FeedbackNote) => VISIBILITY_LABELS[n.visibility] },
-          { header: "Note", cell: (n: FeedbackNote) => <span className="pre-wrap">{n.body}</span> },
-        ]}
-      />
-      {canWrite && (
-        <form
-          className="form"
-          style={{ marginTop: 12 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (noteBody.trim() === "") return;
-            addNote.mutate({ kind: activeKind, visibility: noteVisibility, body: noteBody.trim() });
-          }}
-        >
-          <div className="row">
-            <Field label="Kind">
-              <select value={activeKind} onChange={(e) => setNoteKind(e.target.value as FeedbackNoteKind)}>
-                {kindOptions.map((k) => <option key={k} value={k}>{NOTE_KIND_LABELS[k]}</option>)}
-              </select>
-            </Field>
-            <Field label="Visibility">
-              <select value={noteVisibility} onChange={(e) => setNoteVisibility(e.target.value as FeedbackVisibility)}>
-                <option value="private">{VISIBILITY_LABELS.private}</option>
-                <option value="shared">{VISIBILITY_LABELS.shared}</option>
-              </select>
-            </Field>
-          </div>
-          <Field label="Note">
-            <textarea rows={3} value={noteBody} onChange={(e) => setNoteBody(e.target.value)} />
-          </Field>
-          <button type="submit" disabled={addNote.isPending || noteBody.trim() === ""}>Add note</button>
-        </form>
-      )}
+      <Section title="Feedback notes" action={addButton("note", "Add note")}>
+        <Table
+          rows={notes.data ?? []}
+          empty="No feedback notes yet."
+          columns={[
+            { header: "Date", cell: (n: FeedbackNote) => day(n.created_at) },
+            { header: "Kind", cell: (n: FeedbackNote) => NOTE_KIND_LABELS[n.kind] },
+            { header: "Visibility", cell: (n: FeedbackNote) => VISIBILITY_LABELS[n.visibility] },
+            { header: "Note", cell: (n: FeedbackNote) => <span className="pre-wrap">{n.body}</span> },
+          ]}
+        />
+      </Section>
 
-      <h3 style={{ marginTop: 24 }}>One-on-ones</h3>
-      <Table
-        rows={meetings.data ?? []}
-        empty="No one-on-ones recorded."
-        columns={[
-          { header: "Held on", cell: (m: OneOnOne) => m.held_on },
-          { header: "Notes", cell: (m: OneOnOne) => <span className="pre-wrap">{m.notes || "—"}</span> },
-          {
-            header: "Action items",
-            cell: (m: OneOnOne) =>
-              m.action_items.length === 0 ? (
-                "—"
-              ) : (
-                <ul className="plain">
-                  {m.action_items.map((item, i) => (
-                    <li key={i}>
-                      <label className="field check">
-                        <input
-                          type="checkbox"
-                          checked={item.done}
-                          disabled={!canWrite || toggleItem.isPending}
-                          onChange={(e) =>
-                            toggleItem.mutate({
-                              meeting: m,
-                              items: m.action_items.map((x, j) => (j === i ? { ...x, done: e.target.checked } : x)),
-                            })
-                          }
-                        />
-                        <span>{item.text} <small className="muted">({item.owner}{item.due ? `, due ${item.due}` : ""})</small></span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              ),
-          },
-          { header: "Next", cell: (m: OneOnOne) => m.next_on ?? "—" },
-          { header: "Shared", cell: (m: OneOnOne) => (m.shared ? "Yes" : "No") },
-        ]}
-      />
-      {canWrite && (
-        <form
-          className="form"
-          style={{ marginTop: 12 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (heldOn === "") return;
-            addMeeting.mutate({
-              held_on: heldOn,
-              notes: meetingNotes,
-              shared: meetingShared,
-              action_items: pendingItems,
-              next_on: nextOn === "" ? null : nextOn,
-            });
-          }}
-        >
-          <div className="row">
-            <Field label="Held on">
-              <input type="date" value={heldOn} onChange={(e) => setHeldOn(e.target.value)} />
-            </Field>
-            <Field label="Next meeting">
-              <input type="date" value={nextOn} onChange={(e) => setNextOn(e.target.value)} />
-            </Field>
-          </div>
-          <Field label="Agenda and notes">
-            <textarea rows={3} value={meetingNotes} onChange={(e) => setMeetingNotes(e.target.value)} />
-          </Field>
-          <label className="field check">
-            <input type="checkbox" checked={meetingShared} onChange={(e) => setMeetingShared(e.target.checked)} />
-            <span>Share the notes with the worker</span>
-          </label>
-          <fieldset className="field">
-            <legend className="muted">Action items</legend>
-            {pendingItems.length > 0 && (
-              <ul className="plain">
-                {pendingItems.map((item, i) => (
-                  <li key={i}>
-                    {item.text} <small className="muted">({item.owner})</small>{" "}
-                    <button type="button" className="link" onClick={() => setPendingItems((p) => p.filter((_, j) => j !== i))}>Remove</button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="row">
-              <input placeholder="Action item" value={itemText} onChange={(e) => setItemText(e.target.value)} />
-              <select value={itemOwner} onChange={(e) => setItemOwner(e.target.value as "worker" | "manager")}>
-                <option value="worker">Worker</option>
-                <option value="manager">Manager</option>
-              </select>
-              <button
-                type="button"
-                disabled={itemText.trim() === ""}
-                onClick={() => {
-                  setPendingItems((p) => [...p, { text: itemText.trim(), owner: itemOwner, due: null, done: false }]);
-                  setItemText("");
-                }}
-              >
-                Add item
-              </button>
-            </div>
-          </fieldset>
-          <button type="submit" disabled={addMeeting.isPending || heldOn === ""}>Record one-on-one</button>
-        </form>
-      )}
-
-      <h3 style={{ marginTop: 24 }}>Goals</h3>
-      <Table
-        rows={goals.data ?? []}
-        empty="No goals set."
-        columns={[
-          {
-            header: "Goal",
-            cell: (g: Goal) => (
-              <>
-                {g.title}
-                {g.description && <small className="muted"><br />{g.description}</small>}
-              </>
-            ),
-          },
-          { header: "Due", cell: (g: Goal) => g.due ?? "—" },
-          {
-            header: "Status",
-            cell: (g: Goal) =>
-              canWrite ? (
-                <select
-                  value={g.status}
-                  disabled={setGoalStatus.isPending}
-                  onChange={(e) => setGoalStatus.mutate({ goal: g, status: e.target.value as GoalStatus })}
-                >
-                  {(Object.keys(GOAL_STATUS_LABELS) as GoalStatus[]).map((s) => (
-                    <option key={s} value={s}>{GOAL_STATUS_LABELS[s]}</option>
-                  ))}
-                </select>
-              ) : (
-                GOAL_STATUS_LABELS[g.status]
-              ),
-          },
-          {
-            header: "Check-ins",
-            cell: (g: Goal) => (
-              <button className="link" onClick={() => setOpenGoal(openGoal === g.id ? null : g.id)}>
-                {openGoal === g.id ? "Hide" : "Show"}
-              </button>
-            ),
-          },
-          ...(canWrite
-            ? [{
-                header: "",
-                cell: (g: Goal) => (
-                  <button className="link" onClick={() => setCheckInGoal(checkInGoal === g.id ? null : g.id)}>Check in</button>
+      <Section title="One-on-ones" action={addButton("meeting", "Record one-on-one")}>
+        <Table
+          rows={meetings.data ?? []}
+          empty="No one-on-ones recorded."
+          columns={[
+            { header: "Held on", cell: (m: OneOnOne) => m.held_on },
+            { header: "Notes", cell: (m: OneOnOne) => <span className="pre-wrap">{m.notes || "—"}</span> },
+            {
+              header: "Action items",
+              cell: (m: OneOnOne) =>
+                m.action_items.length === 0 ? (
+                  "—"
+                ) : (
+                  <ul className="plain">
+                    {m.action_items.map((item, i) => (
+                      <li key={i}>
+                        <label className="field check">
+                          <input
+                            type="checkbox"
+                            checked={item.done}
+                            disabled={!canWrite || toggleItem.isPending}
+                            onChange={(e) =>
+                              toggleItem.mutate({
+                                meeting: m,
+                                items: m.action_items.map((x, j) => (j === i ? { ...x, done: e.target.checked } : x)),
+                              })
+                            }
+                          />
+                          <span>{item.text} <small className="muted">({item.owner}{item.due ? `, due ${item.due}` : ""})</small></span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
                 ),
-              }]
-            : []),
-        ]}
-      />
-      {openedGoal && <GoalCheckIns goal={openedGoal} />}
-      {canWrite && checkInGoal && (goals.data ?? []).some((g) => g.id === checkInGoal) && (
-        <form
-          className="form"
-          style={{ marginTop: 12 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            const goal = goals.data?.find((g) => g.id === checkInGoal);
-            if (!goal || !progressValid || checkInNote.trim() === "") return;
-            checkIn.mutate({ goal, note: checkInNote.trim(), progress_percent: progress });
-          }}
-        >
-          <div className="row">
-            <Field label="Progress (%)">
-              <input type="number" min={0} max={100} value={checkInProgress} onChange={(e) => setCheckInProgress(e.target.value)} />
-            </Field>
-            <Field label="Check-in note">
-              <input value={checkInNote} onChange={(e) => setCheckInNote(e.target.value)} />
-            </Field>
-          </div>
-          <button type="submit" disabled={checkIn.isPending || !progressValid || checkInNote.trim() === ""}>Save check-in</button>
-        </form>
-      )}
+            },
+            { header: "Next", cell: (m: OneOnOne) => m.next_on ?? "—" },
+            {
+              header: "Shared",
+              cell: (m: OneOnOne) => <StatusBadge status={m.shared ? "yes" : "no"} label={m.shared ? "Yes" : "No"} />,
+            },
+          ]}
+        />
+      </Section>
+
+      <Section title="Goals" action={addButton("goal", "Add goal")}>
+        <Table
+          rows={goals.data ?? []}
+          empty="No goals set."
+          columns={[
+            {
+              header: "Goal",
+              cell: (g: Goal) => (
+                <>
+                  {g.title}
+                  {g.description && <small className="muted"><br />{g.description}</small>}
+                </>
+              ),
+            },
+            { header: "Due", cell: (g: Goal) => g.due ?? "—" },
+            {
+              header: "Status",
+              cell: (g: Goal) =>
+                canWrite ? (
+                  <select
+                    value={g.status}
+                    disabled={setGoalStatus.isPending}
+                    onChange={(e) => setGoalStatus.mutate({ goal: g, status: e.target.value as GoalStatus })}
+                  >
+                    {(Object.keys(GOAL_STATUS_LABELS) as GoalStatus[]).map((s) => (
+                      <option key={s} value={s}>{GOAL_STATUS_LABELS[s]}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <StatusBadge status={g.status} label={GOAL_STATUS_LABELS[g.status]} />
+                ),
+            },
+            {
+              header: "",
+              cell: (g: Goal) => (
+                <div className="row-actions">
+                  <button className="link" onClick={() => setOpenGoal(openGoal === g.id ? null : g.id)}>
+                    {openGoal === g.id ? "Hide check-ins" : "Show check-ins"}
+                  </button>
+                  {canWrite && (
+                    <button className="link" onClick={() => setCheckInGoal(checkInGoal === g.id ? null : g.id)}>Check in</button>
+                  )}
+                </div>
+              ),
+            },
+          ]}
+        />
+        {openedGoal && <GoalCheckIns goal={openedGoal} />}
+      </Section>
+
       {canWrite && (
-        <form
-          className="form"
-          style={{ marginTop: 12 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (goalTitle.trim() === "") return;
-            addGoal.mutate({
-              title: goalTitle.trim(),
-              description: goalDescription.trim() === "" ? null : goalDescription.trim(),
-              due: goalDue === "" ? null : goalDue,
-            });
-          }}
-        >
-          <div className="row">
-            <Field label="Goal">
-              <input value={goalTitle} onChange={(e) => setGoalTitle(e.target.value)} />
-            </Field>
-            <Field label="Due">
-              <input type="date" value={goalDue} onChange={(e) => setGoalDue(e.target.value)} />
-            </Field>
-          </div>
-          <Field label="Description">
-            <input value={goalDescription} onChange={(e) => setGoalDescription(e.target.value)} />
-          </Field>
-          <button type="submit" disabled={addGoal.isPending || goalTitle.trim() === ""}>Add goal</button>
-        </form>
+        <>
+          <Drawer open={drawer === "note"} onClose={closeDrawer} title="Add feedback note">
+            <form
+              className="form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (noteBody.trim() === "") return;
+                addNote.mutate({ kind: activeKind, visibility: noteVisibility, body: noteBody.trim() });
+              }}
+            >
+              <ErrorBanner error={addNote.error ? errorText(addNote.error) : null} />
+              <div className="row">
+                <Field label="Kind">
+                  <select value={activeKind} onChange={(e) => setNoteKind(e.target.value as FeedbackNoteKind)}>
+                    {kindOptions.map((k) => <option key={k} value={k}>{NOTE_KIND_LABELS[k]}</option>)}
+                  </select>
+                </Field>
+                <Field label="Visibility">
+                  <select value={noteVisibility} onChange={(e) => setNoteVisibility(e.target.value as FeedbackVisibility)}>
+                    <option value="private">{VISIBILITY_LABELS.private}</option>
+                    <option value="shared">{VISIBILITY_LABELS.shared}</option>
+                  </select>
+                </Field>
+              </div>
+              <Field label="Note">
+                <textarea rows={4} value={noteBody} onChange={(e) => setNoteBody(e.target.value)} />
+              </Field>
+              <div className="form-actions">
+                <button type="submit" disabled={addNote.isPending || noteBody.trim() === ""}>Add note</button>
+                <Button variant="secondary" onClick={closeDrawer}>Cancel</Button>
+              </div>
+            </form>
+          </Drawer>
+
+          <Drawer open={drawer === "meeting"} onClose={closeDrawer} title="Record one-on-one" wide>
+            <form
+              className="form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (heldOn === "") return;
+                addMeeting.mutate({
+                  held_on: heldOn,
+                  notes: meetingNotes,
+                  shared: meetingShared,
+                  action_items: pendingItems,
+                  next_on: nextOn === "" ? null : nextOn,
+                });
+              }}
+            >
+              <ErrorBanner error={addMeeting.error ? errorText(addMeeting.error) : null} />
+              <div className="row">
+                <Field label="Held on">
+                  <input type="date" value={heldOn} onChange={(e) => setHeldOn(e.target.value)} />
+                </Field>
+                <Field label="Next meeting">
+                  <input type="date" value={nextOn} onChange={(e) => setNextOn(e.target.value)} />
+                </Field>
+              </div>
+              <Field label="Agenda and notes">
+                <textarea rows={4} value={meetingNotes} onChange={(e) => setMeetingNotes(e.target.value)} />
+              </Field>
+              <label className="field check">
+                <input type="checkbox" checked={meetingShared} onChange={(e) => setMeetingShared(e.target.checked)} />
+                <span>Share the notes with the worker</span>
+              </label>
+              <fieldset className="checks">
+                <legend>Action items</legend>
+                {pendingItems.length > 0 && (
+                  <ul className="plain">
+                    {pendingItems.map((item, i) => (
+                      <li key={i}>
+                        {item.text} <small className="muted">({item.owner})</small>{" "}
+                        <button type="button" className="link" onClick={() => setPendingItems((p) => p.filter((_, j) => j !== i))}>Remove</button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="row">
+                  <input placeholder="Action item" aria-label="Action item" value={itemText} onChange={(e) => setItemText(e.target.value)} />
+                  <select aria-label="Owner" value={itemOwner} onChange={(e) => setItemOwner(e.target.value as "worker" | "manager")}>
+                    <option value="worker">Worker</option>
+                    <option value="manager">Manager</option>
+                  </select>
+                  <Button
+                    variant="secondary"
+                    icon={Plus}
+                    disabled={itemText.trim() === ""}
+                    onClick={() => {
+                      setPendingItems((p) => [...p, { text: itemText.trim(), owner: itemOwner, due: null, done: false }]);
+                      setItemText("");
+                    }}
+                  >
+                    Add item
+                  </Button>
+                </div>
+              </fieldset>
+              <div className="form-actions">
+                <button type="submit" disabled={addMeeting.isPending || heldOn === ""}>Record one-on-one</button>
+                <Button variant="secondary" onClick={closeDrawer}>Cancel</Button>
+              </div>
+            </form>
+          </Drawer>
+
+          <Drawer open={drawer === "goal"} onClose={closeDrawer} title="Add goal">
+            <form
+              className="form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (goalTitle.trim() === "") return;
+                addGoal.mutate({
+                  title: goalTitle.trim(),
+                  description: goalDescription.trim() === "" ? null : goalDescription.trim(),
+                  due: goalDue === "" ? null : goalDue,
+                });
+              }}
+            >
+              <ErrorBanner error={addGoal.error ? errorText(addGoal.error) : null} />
+              <div className="row">
+                <Field label="Goal">
+                  <input value={goalTitle} onChange={(e) => setGoalTitle(e.target.value)} />
+                </Field>
+                <Field label="Due">
+                  <input type="date" value={goalDue} onChange={(e) => setGoalDue(e.target.value)} />
+                </Field>
+              </div>
+              <Field label="Description">
+                <input value={goalDescription} onChange={(e) => setGoalDescription(e.target.value)} />
+              </Field>
+              <div className="form-actions">
+                <button type="submit" disabled={addGoal.isPending || goalTitle.trim() === ""}>Add goal</button>
+                <Button variant="secondary" onClick={closeDrawer}>Cancel</Button>
+              </div>
+            </form>
+          </Drawer>
+
+          <Drawer open={!!checkInTarget} onClose={closeCheckIn} title={checkInTarget ? `Check in: ${checkInTarget.title}` : "Check in"}>
+            <form
+              className="form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const goal = goals.data?.find((g) => g.id === checkInGoal);
+                if (!goal || !progressValid || checkInNote.trim() === "") return;
+                checkIn.mutate({ goal, note: checkInNote.trim(), progress_percent: progress });
+              }}
+            >
+              <ErrorBanner error={checkIn.error ? errorText(checkIn.error) : null} />
+              <div className="row">
+                <Field label="Progress (%)">
+                  <input type="number" min={0} max={100} value={checkInProgress} onChange={(e) => setCheckInProgress(e.target.value)} />
+                </Field>
+                <Field label="Check-in note">
+                  <input value={checkInNote} onChange={(e) => setCheckInNote(e.target.value)} />
+                </Field>
+              </div>
+              <div className="form-actions">
+                <button type="submit" disabled={checkIn.isPending || !progressValid || checkInNote.trim() === ""}>Save check-in</button>
+                <Button variant="secondary" onClick={closeCheckIn}>Cancel</Button>
+              </div>
+            </form>
+          </Drawer>
+        </>
       )}
     </div>
   );
@@ -414,7 +464,7 @@ function GoalCheckIns({ goal }: { goal: Goal }) {
     queryFn: () => get<GoalCheckIn[]>(`/goals/${goal.id}/check-ins`),
   });
   return (
-    <div style={{ marginTop: 12 }}>
+    <div className="mt-4">
       <h3>Check-ins: {goal.title}</h3>
       <ErrorBanner error={checkIns.error} />
       <Table

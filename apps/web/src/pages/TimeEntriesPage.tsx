@@ -20,7 +20,8 @@ import type {
   UpdateTimeEntryInput,
   Worker,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, FilterBar, PageHeader, StatusBadge, Table, humanize } from "../components/ui";
 import { workerName } from "./WorkersPage";
 
 // ---- shared helpers (WP-312) ----
@@ -100,7 +101,7 @@ export const EXCEPTION_LABELS: Record<TimeException, string> = {
   unscheduled: "Unscheduled",
 };
 
-const entryStatus = (e: TimeEntry) => (e.voided ? "Voided" : e.locked ? "Locked" : e.clock_out ? "Closed" : "Open");
+const entryStatus = (e: TimeEntry) => (e.voided ? "voided" : e.locked ? "locked" : e.clock_out ? "closed" : "open");
 
 const shiftSpan = (e: TimeEntry) => `${fmtTime(e.clock_in)} – ${e.clock_out ? fmtTime(e.clock_out) : "open"}`;
 
@@ -157,39 +158,43 @@ export function TimeEntriesPage() {
     <>
       <PageHeader
         title="Time entries"
-        action={canManage ? <button onClick={() => setEditing("new")}>Add missed punch</button> : undefined}
+        description="Clock-ins and outs by worker, with corrections and history."
+        action={canManage ? <Button icon={Plus} onClick={() => setEditing("new")}>Add missed punch</Button> : undefined}
       />
-      <div className="row">
-        <label className="field">
-          <span>Worker</span>
+      <FilterBar>
+        <Field label="Worker">
           <select value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
             <option value="">All workers</option>
             {(workers.data ?? []).map((w) => (
               <option key={w.id} value={w.id}>{workerName(w)}</option>
             ))}
           </select>
-        </label>
-        <label className="field">
-          <span>From</span>
+        </Field>
+        <Field label="From">
           <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>To</span>
+        </Field>
+        <Field label="To">
           <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-        </label>
-      </div>
+        </Field>
+      </FilterBar>
 
       <ErrorBanner error={entries.error ?? voidEntry.error} />
 
-      {editing !== null && canManage && (
-        <EntryForm
-          key={editing === "new" ? "new" : editing.entry.id}
-          entry={editing === "new" ? undefined : editing}
-          workers={workers.data ?? []}
-          roles={roles.data ?? []}
-          onClose={() => setEditing(null)}
-        />
-      )}
+      <Drawer
+        open={editing !== null && canManage}
+        onClose={() => setEditing(null)}
+        title={editing !== null && editing !== "new" ? "Edit time entry" : "Add missed punch"}
+      >
+        {editing !== null && (
+          <EntryForm
+            key={editing === "new" ? "new" : editing.entry.id}
+            entry={editing === "new" ? undefined : editing}
+            workers={workers.data ?? []}
+            roles={roles.data ?? []}
+            onClose={() => setEditing(null)}
+          />
+        )}
+      </Drawer>
 
       {entries.isLoading ? (
         <p className="muted">Loading…</p>
@@ -202,14 +207,14 @@ export function TimeEntriesPage() {
             { header: "Date", cell: (e) => fmtDay(e.entry.work_date) },
             { header: "In", cell: (e) => fmtTime(e.entry.clock_in) },
             { header: "Out", cell: (e) => (e.entry.clock_out ? fmtTime(e.entry.clock_out) : "open") },
-            { header: "Breaks (h)", cell: (e) => fmtHours(breakMinutes(e.entry.breaks)) },
-            { header: "Total (h)", cell: (e) => fmtHours(e.worked_minutes) },
-            { header: "Source", cell: (e) => e.entry.source },
+            { header: "Breaks (h)", align: "right", cell: (e) => fmtHours(breakMinutes(e.entry.breaks)) },
+            { header: "Total (h)", align: "right", cell: (e) => fmtHours(e.worked_minutes) },
+            { header: "Source", cell: (e) => humanize(e.entry.source) },
             {
               header: "Status",
               cell: (e) => (
                 <>
-                  {entryStatus(e.entry)}
+                  <StatusBadge status={entryStatus(e.entry)} />
                   {e.exceptions.length > 0 && (
                     <small className="error">
                       <br />
@@ -222,45 +227,38 @@ export function TimeEntriesPage() {
             {
               header: "",
               cell: (e) => (
-                <>
+                <div className="row-actions">
                   <button className="link" onClick={() => setHistoryId(e.entry.id)}>History</button>
                   {canManage && !e.entry.locked && !e.entry.voided && (
                     <>
-                      {" "}
-                      <button className="link" onClick={() => setEditing(e)}>Edit</button>{" "}
-                      <button className="link" onClick={() => onVoid(e)}>Void</button>
+                      <button className="link" onClick={() => setEditing(e)}>Edit</button>
+                      <button className="link danger" onClick={() => onVoid(e)}>Void</button>
                     </>
                   )}
-                </>
+                </div>
               ),
             },
           ]}
         />
       )}
 
-      {historyId !== null && (
-        <section className="card">
-          <div className="page-header">
-            <h2>History</h2>
-            <button className="link" onClick={() => setHistoryId(null)}>Close</button>
-          </div>
-          <ErrorBanner error={history.error} />
-          {history.isLoading ? (
-            <p className="muted">Loading…</p>
-          ) : (
-            <Table<EntryRevision>
-              rows={history.data ?? []}
-              empty="No changes recorded for this entry."
-              columns={[
-                { header: "Changed", cell: (r) => fmtDateTime(r.at) },
-                { header: "Reason", cell: (r) => r.reason },
-                { header: "Before", cell: (r) => shiftSpan(r.before) },
-                { header: "After", cell: (r) => shiftSpan(r.after) },
-              ]}
-            />
-          )}
-        </section>
-      )}
+      <Drawer open={historyId !== null} onClose={() => setHistoryId(null)} title="Entry history" wide>
+        <ErrorBanner error={history.error} />
+        {history.isLoading ? (
+          <p className="muted">Loading…</p>
+        ) : (
+          <Table<EntryRevision>
+            rows={history.data ?? []}
+            empty="No changes recorded for this entry."
+            columns={[
+              { header: "Changed", cell: (r) => fmtDateTime(r.at) },
+              { header: "Reason", cell: (r) => r.reason },
+              { header: "Before", cell: (r) => shiftSpan(r.before) },
+              { header: "After", cell: (r) => shiftSpan(r.after) },
+            ]}
+          />
+        )}
+      </Drawer>
     </>
   );
 }
@@ -318,13 +316,12 @@ function EntryForm({
 
   return (
     <form
-      className="card form"
+      className="form"
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate();
       }}
     >
-      <h2>{entry ? "Edit time entry" : "Add missed punch"}</h2>
       <ErrorBanner error={err && !(err instanceof ApiError && err.fields.length > 0) ? err : undefined} />
       {entry ? (
         <Field label="Worker">
@@ -364,9 +361,9 @@ function EntryForm({
       <Field label="Reason (required)" error={fieldError(err, "reason")}>
         <input required value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
-      <div className="row">
+      <div className="form-actions">
         <button type="submit" disabled={save.isPending}>{entry ? "Save changes" : "Add entry"}</button>
-        <button type="button" className="link" onClick={onClose}>Cancel</button>
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
       </div>
     </form>
   );

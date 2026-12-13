@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../lib/api";
 import type { Minutes, NewWorkLog, SessionUser, WorkLog } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Send, UserX } from "lucide-react";
+import { Button, EmptyState, ErrorBanner, Field, PageHeader, Section, StatusBadge, Table } from "../components/ui";
 
 const DESCRIPTION_MAX = 2000;
 
@@ -12,8 +13,8 @@ const localDate = (d: Date) =>
 const hours = (m: Minutes | null) => (m === null ? "" : (m / 60).toFixed(2));
 const money = (cents: number | null) =>
   cents === null ? "" : (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
-const fmtDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-const words = (s: string) => s.replace(/_/g, " ");
+const fmtDate = (iso: string) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
 
 type Measure = "hours" | "quantity";
 
@@ -53,13 +54,18 @@ export function MyWorkLogsPage() {
 
   return (
     <div className="worker-portal">
-      <PageHeader title="My work logs" />
+      <PageHeader
+        title="My work logs"
+        back={{ to: "/me", label: "My home" }}
+        description="Log the work you did and track its review."
+      />
       <ErrorBanner error={add.error ?? me.error ?? logs.error} />
 
-      <section className="card">
-        <h2>Add work</h2>
+      <Section title="Add work">
         {me.isSuccess && workerId === null ? (
-          <p className="muted">Your account is not linked to a worker record, so you cannot log work.</p>
+          <EmptyState compact icon={UserX}>
+            Your account is not linked to a worker record, so you cannot log work.
+          </EmptyState>
         ) : (
           <form
             className="form"
@@ -112,15 +118,16 @@ export function MyWorkLogsPage() {
             <Field label="Event ID (optional)">
               <input value={eventId} onChange={(e) => setEventId(e.target.value)} />
             </Field>
-            <button type="submit" disabled={add.isPending || !formValid}>
-              Submit work log
-            </button>
+            <div className="form-actions">
+              <Button type="submit" icon={Send} disabled={add.isPending || !formValid}>
+                Submit work log
+              </Button>
+            </div>
           </form>
         )}
-      </section>
+      </Section>
 
-      <section className="card">
-        <h2>My logs</h2>
+      <Section title="My logs" className="mt-6">
         {logs.isPending ? (
           <p className="muted">Loading…</p>
         ) : (
@@ -132,22 +139,26 @@ export function MyWorkLogsPage() {
               { header: "Description", cell: (l: WorkLog) => l.description },
               {
                 header: "Hours / units",
-                cell: (l: WorkLog) => (l.minutes !== null ? `${hours(l.minutes)} h` : l.quantity !== null ? `${l.quantity} units` : ""),
+                align: "right",
+                cell: (l: WorkLog) =>
+                  l.minutes !== null ? `${hours(l.minutes)} h` : l.quantity !== null ? `${l.quantity} units` : "",
               },
-              { header: "Amount", cell: (l: WorkLog) => money(l.amount) },
+              { header: "Amount", align: "right", cell: (l: WorkLog) => money(l.amount) },
               {
                 header: "Status",
                 cell: (l: WorkLog) => (
-                  <>
-                    {words(l.status)}
-                    {l.decision_note && <small className="muted"><br />{l.decision_note}</small>}
-                  </>
+                  <div className="name-cell">
+                    <span>
+                      <StatusBadge status={l.status} />
+                      {l.decision_note && <small>{l.decision_note}</small>}
+                    </span>
+                  </div>
                 ),
               },
             ]}
           />
         )}
-      </section>
+      </Section>
     </div>
   );
 }

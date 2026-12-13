@@ -4,8 +4,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, get, post } from "../lib/api";
-import type { AccessRole, PayBasis, SetTerm, StarterKitInstall, StarterKitSummary, Term } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import type { AccessRole, SetTerm, StarterKitInstall, StarterKitSummary, Term } from "../lib/types";
+import { Alert, Badge, ErrorBanner, PageHeader, Section, Table, humanize } from "../components/ui";
 import { fmtMoney, useMe } from "./TimeEntriesPage";
 
 const WRITE_ROLES: AccessRole[] = ["owner", "hr_admin"];
@@ -26,8 +26,6 @@ const DEFAULT_TERMS: Record<string, [string, string]> = {
   manager: ["Manager", "Managers"],
   offer: ["Offer", "Offers"],
 };
-
-const payBasisLabel = (b: PayBasis) => b.replace(/_/g, " ");
 
 export function TermsPage() {
   const qc = useQueryClient();
@@ -77,11 +75,10 @@ export function TermsPage() {
 
   return (
     <>
-      <PageHeader title="Terminology" />
+      <PageHeader title="Terminology" description="Rename the words the app uses, such as Event or Worker." />
       <ErrorBanner error={terms.error ?? kits.error ?? save.error ?? reset.error ?? install.error} />
 
-      <h2>Terms</h2>
-      {!canWrite && <p className="muted">Only the owner or an HR admin can change terms.</p>}
+      <Section title="Terms" description={canWrite ? undefined : "Only the owner or an HR admin can change terms."}>
       {terms.isLoading ? (
         <p className="muted">Loading…</p>
       ) : (
@@ -104,7 +101,7 @@ export function TermsPage() {
                   return (
                     <>
                       {t.singular} / {t.plural}
-                      {t.custom && <span className="muted"> (custom)</span>}
+                      {t.custom && <> <Badge tone="info">Custom</Badge></>}
                     </>
                   );
                 }
@@ -153,36 +150,41 @@ export function TermsPage() {
           ]}
         />
       )}
+      </Section>
 
-      <h2>Starter kits</h2>
-      <p className="muted">A starter kit adds sample roles, departments, custom fields and term names for a demo. Items that already exist are skipped.</p>
+      <h2 className="mt-6">Starter kits</h2>
+      <p className="muted">Sample roles, departments, custom fields and term names for a demo. Items that already exist are skipped.</p>
       {installed && (
-        <div className="banner ok">
+        <Alert tone="success">
           Installed {installed.key}: {installed.roles_created} roles ({installed.roles_skipped} skipped),{" "}
           {installed.departments_created} departments ({installed.departments_skipped} skipped),{" "}
           {installed.custom_fields_created} custom fields ({installed.custom_fields_skipped} skipped),{" "}
           {installed.terms_set} terms renamed.
-        </div>
+        </Alert>
       )}
       {kits.isLoading ? (
         <p className="muted">Loading…</p>
       ) : (
-        (kits.data ?? []).map((k) => (
-          <section key={k.key} className="card starter-kit">
-            <div className="row">
-              <h3>{k.name}</h3>
-              {canWrite && (
+        <div className="grid-2 mt-4">
+        {(kits.data ?? []).map((k) => (
+          <Section
+            key={k.key}
+            className="starter-kit"
+            title={k.name}
+            description={k.description}
+            action={
+              canWrite && (
                 <button onClick={() => install.mutate(k.key)} disabled={install.isPending}>
                   Install
                 </button>
-              )}
-            </div>
-            <p>{k.description}</p>
+              )
+            }
+          >
             <strong>Roles</strong>
             <ul>
               {k.roles.map((r) => (
                 <li key={r.name}>
-                  {r.name} ({payBasisLabel(r.default_pay_basis)}
+                  {r.name} ({humanize(r.default_pay_basis)}
                   {r.default_rate !== null ? `, ${fmtMoney(r.default_rate)}` : ""})
                 </li>
               ))}
@@ -199,8 +201,9 @@ export function TermsPage() {
                 </ul>
               </>
             )}
-          </section>
-        ))
+          </Section>
+        ))}
+        </div>
       )}
     </>
   );

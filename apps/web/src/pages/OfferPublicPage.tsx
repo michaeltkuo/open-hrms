@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { ApiError, api } from "../lib/api";
 import type { OfferAcceptResult, PublicOffer, SignInput } from "../lib/types";
-import { ErrorBanner, Field } from "../components/ui";
+import { DescriptionList, ErrorBanner, Field, PublicPage } from "../components/ui";
 
 type Outcome = "accepted" | "declined" | null;
 
@@ -39,45 +39,45 @@ export function OfferPublicPage() {
 
   if (outcome === "accepted") {
     return (
-      <main className="public-page card">
+      <PublicPage narrow>
         <h1>Thank you</h1>
         <p>Check your email to set up your account.</p>
-      </main>
+      </PublicPage>
     );
   }
   if (outcome === "declined") {
     return (
-      <main className="public-page card">
+      <PublicPage narrow>
         <h1>Thank you</h1>
         <p>You have declined this offer.</p>
-      </main>
+      </PublicPage>
     );
   }
 
   if (offer.isPending) {
     return (
-      <main className="public-page card">
+      <PublicPage narrow>
         <p className="muted">Loading your offer…</p>
-      </main>
+      </PublicPage>
     );
   }
 
   if (offer.error instanceof ApiError && offer.error.status === 404) {
     return (
-      <main className="public-page card">
+      <PublicPage narrow>
         <h1>Offer not available</h1>
         <p>
           This offer link is no longer valid. It may have expired, been withdrawn, or already been answered.
         </p>
-      </main>
+      </PublicPage>
     );
   }
 
   if (!offer.data) {
     return (
-      <main className="public-page card">
+      <PublicPage>
         <ErrorBanner error={offer.error} />
-      </main>
+      </PublicPage>
     );
   }
 
@@ -89,22 +89,22 @@ export function OfferPublicPage() {
   }
 
   return (
-    <main className="public-page card">
+    <PublicPage>
       <h1>Your offer from {o.organization_name}</h1>
-      <dl className="facts">
-        <dt>Candidate</dt>
-        <dd>{o.candidate_name}</dd>
-        <dt>Position type</dt>
-        <dd>{o.worker_type === "employee" ? "Employee" : "Contractor"}</dd>
-        <dt>Start date</dt>
-        <dd>{formatDate(o.start_date)}</dd>
-        <dt>Offer expires</dt>
-        <dd>{formatDate(o.expires_on)}</dd>
-      </dl>
+      <DescriptionList
+        layout="grid"
+        items={[
+          ["Candidate", o.candidate_name],
+          ["Position type", o.worker_type === "employee" ? "Employee" : "Contractor"],
+          ["Start date", formatDate(o.start_date)],
+          ["Offer expires", formatDate(o.expires_on)],
+        ]}
+      />
 
       <iframe title="Offer letter" className="offer-letter" srcDoc={o.letter_html} sandbox="" />
 
       <form className="form" onSubmit={submit}>
+        <h2 className="mt-2">Accept and sign</h2>
         <ErrorBanner error={accept.error} />
         <label className="field check">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} required />
@@ -113,14 +113,12 @@ export function OfferPublicPage() {
         <Field label="Type your full legal name" error={accept.error instanceof ApiError ? accept.error.field("typed_name") : undefined}>
           <input value={typedName} onChange={(e) => setTypedName(e.target.value)} autoComplete="name" required />
         </Field>
-        <div className="row actions">
-          <button type="submit" disabled={accept.isPending || !consent || typedName.trim() === ""}>
-            {accept.isPending ? "Signing…" : "Accept and sign"}
-          </button>
-        </div>
+        <button type="submit" disabled={accept.isPending || !consent || typedName.trim() === ""}>
+          {accept.isPending ? "Signing…" : "Accept and sign"}
+        </button>
       </form>
 
-      <div>
+      <div className="public-foot">
         {showDecline ? (
           <form
             className="form"
@@ -133,11 +131,11 @@ export function OfferPublicPage() {
             <Field label="Reason (optional)">
               <textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
             </Field>
-            <div className="row actions">
+            <div className="form-actions">
               <button type="submit" className="danger" disabled={decline.isPending}>
                 {decline.isPending ? "Declining…" : "Confirm decline"}
               </button>
-              <button type="button" onClick={() => setShowDecline(false)}>
+              <button type="button" className="secondary" onClick={() => setShowDecline(false)}>
                 Cancel
               </button>
             </div>
@@ -148,6 +146,6 @@ export function OfferPublicPage() {
           </button>
         )}
       </div>
-    </main>
+    </PublicPage>
   );
 }

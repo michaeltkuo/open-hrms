@@ -2,11 +2,12 @@
  * lock the run (with a confirmation), then export it in a profile's layout or open the printable worksheet.
  * Build and lock need pay manage. Export needs pay manage. The worksheet needs pay read. */
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../lib/api";
 import type { ExportProfile, PayRun, PayRunDetail, PayRunWorkerDetail, PayRunWorkerTotal, Worker } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { Download, FileText, Lock } from "lucide-react";
+import { Alert, Button, DescriptionList, ErrorBanner, Field, PageHeader, Section, StatCard, StatusBadge, Table } from "../components/ui";
 import { can, fmtHours, fmtMoney, useMe } from "./TimeEntriesPage";
 import { workerName } from "./WorkersPage";
 import { fetchFile, labelOf, periodLabel, saveBlob, usePayPeriodIndex } from "./PayRunsPage";
@@ -18,8 +19,7 @@ function WorkerLines({ runId, workerId, name }: { runId: string; workerId: strin
     queryFn: () => get<PayRunWorkerDetail>(`/pay-runs/${runId}/workers/${workerId}`),
   });
   return (
-    <section className="card">
-      <h3>{name}</h3>
+    <Section title={name}>
       <ErrorBanner error={lines.error} />
       {lines.isLoading ? (
         <p className="muted">Loading…</p>
@@ -38,18 +38,19 @@ function WorkerLines({ runId, workerId, name }: { runId: string; workerId: strin
                 </>
               ),
             },
-            { header: "Hours / units", cell: (l) => (l.minutes !== null ? fmtHours(l.minutes) : (l.quantity ?? "—")) },
+            { header: "Hours / units", align: "right", cell: (l) => (l.minutes !== null ? fmtHours(l.minutes) : (l.quantity ?? "—")) },
             {
               header: "Rate",
+              align: "right",
               cell: (l) =>
                 l.rate === null ? "—" : `${fmtMoney(l.rate)}${l.minutes !== null ? "/hr" : "/unit"}`,
             },
-            { header: "Amount", cell: (l) => fmtMoney(l.amount) },
+            { header: "Amount", align: "right", cell: (l) => fmtMoney(l.amount) },
             { header: "Source", cell: (l) => (l.source_ids.length === 0 ? "—" : `${l.source_ids.length} item(s)`) },
           ]}
         />
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -142,120 +143,135 @@ export function PayRunDetailPage() {
   const warnings = (run?.workers ?? []).flatMap((w: PayRunWorkerTotal) => w.warnings.map((text) => ({ worker: nameOf(w.worker_id), text })));
   const failure = build.error ?? lock.error ?? exportRun.error ?? worksheet.error;
 
+  const buildButton = run && canManage && !isLocked && (
+    <Button
+      variant={run.status === "review" ? "secondary" : "primary"}
+      onClick={() => build.mutate()}
+      disabled={build.isPending || lock.isPending}
+    >
+      {run.status === "draft" ? "Build" : "Rebuild"}
+    </Button>
+  );
+  const lockButton = run && canManage && run.status === "review" && (
+    <Button
+      icon={Lock}
+      disabled={lock.isPending}
+      onClick={() => {
+        if (window.confirm("Lock this pay run? Its time and inputs are consumed and the period is closed. This cannot be undone.")) {
+          lock.mutate();
+        }
+      }}
+    >
+      Lock
+    </Button>
+  );
+  const worksheetButton = run && isLocked && canRead && (
+    <Button variant="secondary" icon={FileText} onClick={() => worksheet.mutate()} disabled={worksheet.isPending}>
+      Worksheet
+    </Button>
+  );
+
   return (
     <>
       <PageHeader
+        back={{ to: "/pay-runs", label: "Pay runs" }}
         title={period ? `Pay run · ${periodLabel(period)}` : "Pay run"}
-        action={<Link to="/pay-runs">All pay runs</Link>}
+        action={
+          buildButton || lockButton || worksheetButton ? (
+            <>
+              {buildButton}
+              {lockButton}
+              {worksheetButton}
+            </>
+          ) : undefined
+        }
       />
       <ErrorBanner error={detail.error ?? index.error ?? failure} />
-      {notice && <div className="banner ok">{notice}</div>}
+      {notice && <Alert tone="success">{notice}</Alert>}
 
       {run && (
-        <dl className="card">
-          <dt>Status</dt>
-          <dd>{labelOf(run.status)}</dd>
-          <dt>Workers</dt>
-          <dd>{run.worker_count}</dd>
-          <dt>Gross</dt>
-          <dd>{fmtMoney(run.gross_total)}</dd>
-          {run.locked_at && (
-            <>
-              <dt>Locked</dt>
-              <dd>{new Date(run.locked_at).toLocaleString()}</dd>
-            </>
+        <>
+          <div className="stats">
+            <StatCard label="Status" value={<StatusBadge status={run.status} />} />
+            <StatCard label="Workers" value={run.worker_count} />
+            <StatCard label="Gross" value={fmtMoney(run.gross_total)} />
+            <StatCard label="Warnings" value={warnings.length} tone={warnings.length > 0 ? "warning" : undefined} />
+          </div>
+          {(run.locked_at || run.notes) && (
+            <Section>
+              <DescriptionList
+                layout="grid"
+                items={[
+                  ...(run.locked_at ? ([["Locked", new Date(run.locked_at).toLocaleString()]] as [string, string][]) : []),
+                  ...(run.notes ? ([["Notes", run.notes]] as [string, string][]) : []),
+                ]}
+              />
+            </Section>
           )}
-          {run.notes && (
-            <>
-              <dt>Notes</dt>
-              <dd>{run.notes}</dd>
-            </>
-          )}
-        </dl>
+        </>
       )}
 
-      {run && canManage && run.status !== "locked" && run.status !== "exported" && (
-        <div className="row">
-          <button onClick={() => build.mutate()} disabled={build.isPending || lock.isPending}>
-            {run.status === "draft" ? "Build" : "Rebuild"}
-          </button>
-          {run.status === "review" && (
-            <button
-              disabled={lock.isPending}
-              onClick={() => {
-                if (window.confirm("Lock this pay run? Its time and inputs are consumed and the period is closed. This cannot be undone.")) {
-                  lock.mutate();
-                }
-              }}
-            >
-              Lock
-            </button>
-          )}
-        </div>
+      {run && isLocked && canManage && (
+        <Section
+          title="Export"
+          description={run.status === "exported" ? "Exported. Exporting again downloads the file again." : "Download the run in an export profile's layout."}
+        >
+          <div className="filter-bar">
+            <Field label="Export profile">
+              <select value={selectedProfile} onChange={(e) => setProfileId(e.target.value)}>
+                {(profiles.data ?? []).map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Button icon={Download} onClick={() => exportRun.mutate()} disabled={selectedProfile === "" || exportRun.isPending}>
+              Export
+            </Button>
+          </div>
+        </Section>
       )}
-
-      {run && isLocked && (
-        <div className="row">
-          {canManage && (
-            <>
-              <label className="field">
-                <span>Export profile</span>
-                <select value={selectedProfile} onChange={(e) => setProfileId(e.target.value)}>
-                  {(profiles.data ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-              </label>
-              <button onClick={() => exportRun.mutate()} disabled={selectedProfile === "" || exportRun.isPending}>
-                Export
-              </button>
-            </>
-          )}
-          {canRead && (
-            <button className="link" onClick={() => worksheet.mutate()} disabled={worksheet.isPending}>
-              Worksheet
-            </button>
-          )}
-        </div>
-      )}
-      {run && isLocked && run.status === "exported" && <p className="muted">Exported. Exporting again downloads the file again.</p>}
 
       {warnings.length > 0 && (
-        <div className="banner warning">
-          Warnings
-          <ul>
-            {warnings.map((w, i) => (
-              <li key={i}>
-                {w.worker}: {w.text}
-              </li>
-            ))}
-          </ul>
+        <div className="mt-4">
+          <Alert tone="warning" title="Warnings">
+            <ul>
+              {warnings.map((w, i) => (
+                <li key={i}>
+                  {w.worker}: {w.text}
+                </li>
+              ))}
+            </ul>
+          </Alert>
         </div>
       )}
 
-      {detail.isLoading ? (
-        <p className="muted">Loading…</p>
-      ) : (
-        <Table<PayRunWorkerTotal>
-          rows={run?.workers ?? []}
-          empty="Nothing is in this run yet. Build it to collect the period's time and inputs."
-          columns={[
-            { header: "Worker", cell: (w) => nameOf(w.worker_id) },
-            { header: "Type", cell: (w) => labelOf(w.worker_type) },
-            { header: "Hours", cell: (w) => fmtHours(w.worked_minutes) },
-            { header: "Gross", cell: (w) => fmtMoney(w.gross) },
-            { header: "Warnings", cell: (w) => w.warnings.length },
-            {
-              header: "Lines",
-              cell: (w) => (
-                <button className="link" onClick={() => toggle(w.worker_id)}>
-                  {expanded.has(w.worker_id) ? "Hide" : "Show"}
-                </button>
-              ),
-            },
-          ]}
-        />
-      )}
+      <Section title="Workers">
+        {detail.isLoading ? (
+          <p className="muted">Loading…</p>
+        ) : (
+          <Table<PayRunWorkerTotal>
+            rows={run?.workers ?? []}
+            empty="Nothing is in this run yet. Build it to collect the period's time and inputs."
+            columns={[
+              { header: "Worker", cell: (w) => nameOf(w.worker_id) },
+              { header: "Type", cell: (w) => labelOf(w.worker_type) },
+              { header: "Hours", align: "right", cell: (w) => fmtHours(w.worked_minutes) },
+              { header: "Gross", align: "right", cell: (w) => fmtMoney(w.gross) },
+              { header: "Warnings", align: "right", cell: (w) => w.warnings.length },
+              {
+                header: "Lines",
+                cell: (w) => (
+                  <div className="row-actions">
+                    <button className="link" onClick={() => toggle(w.worker_id)}>
+                      {expanded.has(w.worker_id) ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        )}
+      </Section>
 
       {run &&
         (run.workers ?? [])

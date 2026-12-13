@@ -3,11 +3,11 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, patch, post } from "../lib/api";
 import type { CustomEntity, CustomFieldDef, FieldType, NewCustomFieldDef } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, PageHeader, Section, StatusBadge, Table, humanize } from "../components/ui";
 
 const ENTITIES: CustomEntity[] = ["worker", "event", "shift", "agreement"];
 const FIELD_TYPES: FieldType[] = ["text", "number", "date", "select", "link", "boolean"];
-const words = (s: string) => s.replace(/_/g, " ");
 
 const emptyForm = {
   entity: "worker" as CustomEntity,
@@ -26,6 +26,12 @@ export function CustomFieldsPage() {
     queryFn: () => get<CustomFieldDef[]>("/custom-fields?include_inactive=true"),
   });
   const [form, setForm] = useState(emptyForm);
+  const [open, setOpen] = useState(false);
+  const close = () => {
+    setForm(emptyForm);
+    setOpen(false);
+    create.reset();
+  };
 
   const groups = useMemo(() => {
     const all = list.data ?? [];
@@ -47,7 +53,7 @@ export function CustomFieldsPage() {
       return post<CustomFieldDef>("/custom-fields", body);
     },
     onSuccess: () => {
-      setForm(emptyForm);
+      close();
       qc.invalidateQueries({ queryKey: ["custom-fields"] });
     },
   });
@@ -60,38 +66,50 @@ export function CustomFieldsPage() {
 
   return (
     <>
-      <PageHeader title="Custom fields" />
+      <PageHeader
+        title="Custom fields"
+        description="Extra fields on workers, events, shifts and agreements."
+        action={<Button icon={Plus} onClick={() => setOpen(true)}>Add custom field</Button>}
+      />
       <ErrorBanner error={list.error ?? toggle.error} />
+      <div className="stack">
       {groups.map((g) => (
-        <section key={g.entity}>
-          <h2 style={{ marginTop: 24 }}>{words(g.entity)}</h2>
+        <Section key={g.entity} title={humanize(g.entity)}>
           <Table
             rows={g.fields}
-            empty={`No custom fields for ${words(g.entity)}s yet.`}
+            empty={`No custom fields for ${g.entity}s yet.`}
             columns={[
               { header: "Label", cell: (f) => f.label },
               { header: "Key", cell: (f) => <code>{f.key}</code> },
-              { header: "Type", cell: (f) => (f.field_type === "select" ? `select (${f.options.join(", ")})` : words(f.field_type)) },
+              { header: "Type", cell: (f) => (f.field_type === "select" ? `Select (${f.options.join(", ")})` : humanize(f.field_type)) },
               { header: "Required", cell: (f) => (f.required ? "Yes" : "No") },
-              { header: "Status", cell: (f) => (f.active ? "Active" : "Inactive") },
-              { header: "", cell: (f) => <button className="link" onClick={() => toggle.mutate(f)}>{f.active ? "Deactivate" : "Activate"}</button> },
+              { header: "Status", cell: (f) => <StatusBadge status={f.active ? "active" : "inactive"} /> },
+              {
+                header: "",
+                cell: (f) => (
+                  <div className="row-actions">
+                    <button className="link" onClick={() => toggle.mutate(f)}>{f.active ? "Deactivate" : "Activate"}</button>
+                  </div>
+                ),
+              },
             ]}
           />
-        </section>
+        </Section>
       ))}
+      </div>
 
-      <form className="card form" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
-        <h2>Add custom field</h2>
+      <Drawer open={open} onClose={close} title="Add custom field">
+      <form className="form" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
         {err && !err.fields.length && <ErrorBanner error={err} />}
         <div className="row">
           <Field label="Applies to" error={err?.field("entity")}>
             <select value={form.entity} onChange={(e) => setForm({ ...form, entity: e.target.value as CustomEntity })}>
-              {ENTITIES.map((en) => <option key={en} value={en}>{words(en)}</option>)}
+              {ENTITIES.map((en) => <option key={en} value={en}>{humanize(en)}</option>)}
             </select>
           </Field>
           <Field label="Type" error={err?.field("field_type")}>
             <select value={form.field_type} onChange={(e) => setForm({ ...form, field_type: e.target.value as FieldType })}>
-              {FIELD_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              {FIELD_TYPES.map((t) => <option key={t} value={t}>{humanize(t)}</option>)}
             </select>
           </Field>
         </div>
@@ -99,7 +117,7 @@ export function CustomFieldsPage() {
           <Field label="Label" error={err?.field("label")}>
             <input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} />
           </Field>
-          <Field label="Key (lowercase, letters, digits, _)" error={err?.field("key")}>
+          <Field label="Key" hint="Lowercase letters, digits and _." error={err?.field("key")}>
             <input placeholder="shirt_size" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
           </Field>
         </div>
@@ -111,11 +129,15 @@ export function CustomFieldsPage() {
         <Field label="Help text (optional)" error={err?.field("help_text")}>
           <input value={form.help_text} onChange={(e) => setForm({ ...form, help_text: e.target.value })} />
         </Field>
-        <Field label="Required" error={err?.field("required")}>
+        <Field label="Required" className="check" error={err?.field("required")}>
           <input type="checkbox" checked={form.required} onChange={(e) => setForm({ ...form, required: e.target.checked })} />
         </Field>
-        <button type="submit" disabled={create.isPending}>Add custom field</button>
+        <div className="form-actions">
+          <button type="submit" disabled={create.isPending}>Add custom field</button>
+          <Button variant="secondary" onClick={close}>Cancel</Button>
+        </div>
       </form>
+      </Drawer>
     </>
   );
 }

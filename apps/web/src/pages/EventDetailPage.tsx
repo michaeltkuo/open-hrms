@@ -1,7 +1,7 @@
 /** Event detail (WP-311): event fields with edit and cancel, its shifts with assigned workers, assign and
  * unassign, and offers of a shift to contractors. Assign shows conflict warnings in yellow and errors in red. */
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useState, type ReactNode } from "react";
+import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, get, post, patch } from "../lib/api";
 import type {
@@ -10,7 +10,6 @@ import type {
   Assignment,
   ConflictWarning,
   Event,
-  EventStatus,
   JobRole,
   OfferInput,
   ShiftView,
@@ -19,7 +18,8 @@ import type {
   Worker,
   WorkLocation,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader } from "../components/ui";
+import { Pencil, Plus } from "lucide-react";
+import { Alert, Button, DescriptionList, Drawer, EmptyState, ErrorBanner, Field, PageHeader, Section, StatusBadge, humanize } from "../components/ui";
 import {
   ShiftForm,
   canWriteSchedule,
@@ -66,7 +66,7 @@ function EventEditForm({
 
   return (
     <form
-      className="card form"
+      className="form"
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate({
@@ -79,7 +79,6 @@ function EventEditForm({
         });
       }}
     >
-      <h2>Edit event</h2>
       <ErrorBanner error={save.error} />
       <Field label="Name" error={fieldErr("name")}>
         <input value={name} onChange={(e) => setName(e.target.value)} required />
@@ -111,13 +110,13 @@ function EventEditForm({
       <Field label="Notes" error={fieldErr("notes")}>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} />
       </Field>
-      <div className="row actions">
+      <div className="form-actions">
         <button type="submit" disabled={save.isPending}>
           {save.isPending ? "Saving…" : "Save event"}
         </button>
-        <button type="button" className="link" onClick={onDone}>
+        <Button variant="secondary" onClick={onDone}>
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -215,10 +214,13 @@ function ShiftRow({
         <td>
           {shift.assigned.length}/{shift.headcount} filled
           <br />
-          <small className="muted">
-            {shift.status}
-            {shift.pay_override ? ` · pay ${money(shift.pay_override.amount)} ${shift.pay_override.basis.replace(/_/g, " ")}` : ""}
-          </small>
+          <StatusBadge status={shift.status} />
+          {shift.pay_override && (
+            <small className="muted">
+              {" "}
+              Pay {money(shift.pay_override.amount)} {humanize(shift.pay_override.basis).toLowerCase()}
+            </small>
+          )}
         </td>
         <td>
           {shift.assigned.length === 0 && <span className="muted">None</span>}
@@ -263,8 +265,7 @@ function ShiftRow({
         <tr>
           <td colSpan={5}>
             {warnings.length > 0 && (
-              <div className="banner warning" role="status">
-                <strong>Conflicts for this assignment</strong>
+              <Alert tone="warning" title="Conflicts for this assignment">
                 <ul>
                   {warnings.map((w, i) => (
                     <li key={i}>
@@ -272,17 +273,14 @@ function ShiftRow({
                     </li>
                   ))}
                 </ul>
-              </div>
+              </Alert>
             )}
             {feedback && (
-              <div className={feedback.tone === "error" ? "banner error" : "banner ok"} role="alert">
-                {feedback.text}
-              </div>
+              <Alert tone={feedback.tone === "error" ? "danger" : "success"}>{feedback.text}</Alert>
             )}
             {offering && (
-              <div className="row actions">
-                <label className="field">
-                  <span>Contractors (select several)</span>
+              <div className="row actions mt-2">
+                <Field label="Contractors (select several)">
                   <select
                     multiple
                     size={Math.min(6, Math.max(2, contractors.length))}
@@ -295,7 +293,7 @@ function ShiftRow({
                       </option>
                     ))}
                   </select>
-                </label>
+                </Field>
                 <button onClick={() => offer.mutate(offerIds)} disabled={offerIds.length === 0 || offer.isPending}>
                   Send offers
                 </button>
@@ -345,67 +343,50 @@ export function EventDetailPage() {
     <>
       <PageHeader
         title={ev ? ev.name : "Event"}
+        back={{ to: "/schedule", label: "Schedule" }}
         action={
           canWrite &&
           ev &&
           isOpen && (
-            <div className="row actions">
-              <button className="link" onClick={() => setEditing(!editing)}>
-                {editing ? "Close edit" : "Edit"}
-              </button>
-              <button
-                className="link"
+            <>
+              <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
+                Edit
+              </Button>
+              <Button
+                variant="danger"
                 disabled={cancel.isPending}
                 onClick={() => {
                   if (window.confirm("Cancel this event?")) cancel.mutate();
                 }}
               >
                 Cancel event
-              </button>
-            </div>
+              </Button>
+            </>
           )
         }
       />
-      <p>
-        <Link to="/schedule">← Back to schedule</Link>
-      </p>
       <ErrorBanner error={me.error ?? event.error ?? shifts.error ?? cancel.error} />
 
       {ev && (
-        <section className="card">
-          <dl className="facts">
-            <dt>Status</dt>
-            <dd>{statusLabel(ev.status)}</dd>
-            <dt>Dates</dt>
-            <dd>
-              {ev.starts_on} to {ev.ends_on}
-            </dd>
-            <dt>Location</dt>
-            <dd>{locationName(ev.location_id)}</dd>
-            {ev.notes && (
-              <>
-                <dt>Notes</dt>
-                <dd>{ev.notes}</dd>
-              </>
-            )}
-          </dl>
-        </section>
+        <Section>
+          <DescriptionList
+            layout="grid"
+            items={[
+              ["Status", <StatusBadge status={ev.status} />],
+              ["Dates", `${ev.starts_on} to ${ev.ends_on}`],
+              ["Location", locationName(ev.location_id)],
+              ...(ev.notes ? [["Notes", <span className="pre-wrap">{ev.notes}</span>] as [string, ReactNode]] : []),
+            ]}
+          />
+        </Section>
       )}
 
-      {editing && ev && (
-        <EventEditForm event={ev} locations={locations.data ?? []} onDone={() => setEditing(false)} />
-      )}
+      <Drawer open={editing && !!ev} onClose={() => setEditing(false)} title="Edit event">
+        {ev && <EventEditForm event={ev} locations={locations.data ?? []} onDone={() => setEditing(false)} />}
+      </Drawer>
 
-      <section className="card">
-        <div className="page-header">
-          <h2>Shifts</h2>
-          {canWrite && isOpen && ev && (
-            <button className="link" onClick={() => setAddingShift(!addingShift)}>
-              {addingShift ? "Close" : "Add shift"}
-            </button>
-          )}
-        </div>
-        {addingShift && ev && (
+      <Drawer open={addingShift && !!ev} onClose={() => setAddingShift(false)} title="Add shift" wide>
+        {ev && (
           <ShiftForm
             locations={locations.data ?? []}
             roles={roles.data ?? []}
@@ -415,37 +396,51 @@ export function EventDetailPage() {
             onCancel={() => setAddingShift(false)}
           />
         )}
-        {shifts.data && shifts.data.length === 0 && <p className="muted">No shifts for this event yet.</p>}
+      </Drawer>
+
+      <Section
+        title="Shifts"
+        action={
+          canWrite &&
+          isOpen &&
+          ev && (
+            <Button variant="secondary" size="sm" icon={Plus} onClick={() => setAddingShift(true)}>
+              Add shift
+            </Button>
+          )
+        }
+      >
+        {workers.error && <Alert tone="warning">Workers could not be loaded, so the worker picker is empty.</Alert>}
+        {shifts.data && shifts.data.length === 0 && <EmptyState compact>No shifts for this event yet.</EmptyState>}
         {shifts.data && shifts.data.length > 0 && (
-          <table>
-            <thead>
-              <tr>
-                <th>When</th>
-                <th>Role</th>
-                <th>Fill</th>
-                <th>Assigned</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shifts.data.map((s) => (
-                <ShiftRow
-                  key={s.id}
-                  shift={s}
-                  tz={tzOf(s.location_id)}
-                  roleName={roleName(s.role_id)}
-                  locationName={locationName(s.location_id)}
-                  workers={workers.data ?? []}
-                  canWrite={canWrite}
-                />
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Role</th>
+                  <th>Fill</th>
+                  <th>Assigned</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shifts.data.map((s) => (
+                  <ShiftRow
+                    key={s.id}
+                    shift={s}
+                    tz={tzOf(s.location_id)}
+                    roleName={roleName(s.role_id)}
+                    locationName={locationName(s.location_id)}
+                    workers={workers.data ?? []}
+                    canWrite={canWrite}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-        {workers.error && <p className="muted">Workers could not be loaded, so the worker picker is empty.</p>}
-      </section>
+      </Section>
     </>
   );
 }
-
-const statusLabel = (s: EventStatus) => s.charAt(0).toUpperCase() + s.slice(1);

@@ -13,10 +13,10 @@ import type {
   WorkerType,
   WorkLocation,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Avatar, Button, Drawer, ErrorBanner, Field, FilterBar, PageHeader, SearchInput, StatusBadge, Table, humanize } from "../components/ui";
 
 const STATUSES: WorkerStatus[] = ["candidate", "onboarding", "active", "inactive", "terminated"];
-const words = (s: string) => s.replace(/_/g, " ");
 
 /** Preferred name if set, otherwise legal first and last name. */
 export const workerName = (w: Worker) => w.preferred_name || `${w.legal_first_name} ${w.legal_last_name}`;
@@ -41,6 +41,7 @@ export function WorkersPage() {
   const qc = useQueryClient();
   const [filters, setFilters] = useState({ status: "", worker_type: "", q: "" });
   const [form, setForm] = useState(emptyForm);
+  const [adding, setAdding] = useState(false);
 
   const params = new URLSearchParams();
   if (filters.status) params.set("status", filters.status);
@@ -82,6 +83,7 @@ export function WorkersPage() {
     },
     onSuccess: () => {
       setForm(emptyForm);
+      setAdding(false);
       qc.invalidateQueries({ queryKey: ["workers"] });
     },
   });
@@ -91,15 +93,17 @@ export function WorkersPage() {
 
   return (
     <>
-      <PageHeader title="Workers" />
-      <div className="row">
-        <Field label="Search">
-          <input placeholder="Name or email" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
-        </Field>
+      <PageHeader
+        title="Workers"
+        description="Employees and contractors across every employer."
+        action={<Button icon={Plus} onClick={() => setAdding(true)}>Add worker</Button>}
+      />
+      <FilterBar>
+        <SearchInput placeholder="Search by name or email" value={filters.q} onChange={(q) => setFilters({ ...filters, q })} />
         <Field label="Status">
           <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
             <option value="">All</option>
-            {STATUSES.map((s) => <option key={s} value={s}>{words(s)}</option>)}
+            {STATUSES.map((s) => <option key={s} value={s}>{humanize(s)}</option>)}
           </select>
         </Field>
         <Field label="Type">
@@ -109,22 +113,33 @@ export function WorkersPage() {
             <option value="contractor">Contractor</option>
           </select>
         </Field>
-      </div>
+      </FilterBar>
       <ErrorBanner error={list.error} />
       <Table
         rows={list.data ?? []}
         empty="No workers match these filters."
         columns={[
-          { header: "Name", cell: (w) => <Link to={`/workers/${w.id}`}>{workerName(w)}</Link> },
-          { header: "Type", cell: (w) => words(w.worker_type) },
-          { header: "Status", cell: (w) => words(w.status) },
+          {
+            header: "Name",
+            cell: (w) => (
+              <span className="name-cell">
+                <Avatar name={workerName(w)} />
+                <span>
+                  <Link to={`/workers/${w.id}`}>{workerName(w)}</Link>
+                  {w.email && <small>{w.email}</small>}
+                </span>
+              </span>
+            ),
+          },
+          { header: "Type", cell: (w) => humanize(w.worker_type) },
+          { header: "Status", cell: (w) => <StatusBadge status={w.status} /> },
           { header: "Employer", cell: (w) => employerName(w.legal_employer_id) },
           { header: "Location", cell: (w) => locationName(w.home_location_id) },
         ]}
       />
 
-      <form className="card form" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
-        <h2>Add worker</h2>
+      <Drawer open={adding} onClose={() => setAdding(false)} title="Add worker" description="New workers start as candidates. Hire them from their profile.">
+      <form className="form" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
         {err && !err.fields.length && <ErrorBanner error={err} />}
         <div className="row">
           <Field label="Legal first name" error={err?.field("legal_first_name")}>
@@ -194,8 +209,12 @@ export function WorkersPage() {
             )}
           </div>
         )}
-        <button type="submit" disabled={create.isPending || !employerId}>Add worker</button>
+        <div className="form-actions">
+          <button type="submit" disabled={create.isPending || !employerId}>Add worker</button>
+          <Button variant="secondary" onClick={() => setAdding(false)}>Cancel</Button>
+        </div>
       </form>
+      </Drawer>
     </>
   );
 }

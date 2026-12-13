@@ -14,7 +14,8 @@ import type {
   TrainingStanding,
   WorkerDocument,
 } from "../lib/types";
-import { ErrorBanner, Field, Table } from "./ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, Section, StatusBadge, Table } from "./ui";
 import { errorText, useCurrentUser } from "./TimeOffPanel";
 
 const MANAGE_ROLES: AccessRole[] = ["owner", "hr_admin"];
@@ -43,13 +44,16 @@ export function readFileBase64(file: File): Promise<string> {
 
 const isForbidden = (e: unknown) => e instanceof ApiError && e.status === 403;
 
+/** The training standing query. The worker page reuses it to hide the Training tab on 403. */
+export const trainingStandingQuery = (workerId: string) => ({
+  queryKey: ["training-standing", workerId],
+  queryFn: () => get<TrainingItemStanding[]>(`/workers/${workerId}/training-standing`),
+});
+
 export function TrainingPanel({ workerId }: { workerId: string }) {
   const qc = useQueryClient();
   const me = useCurrentUser();
-  const standing = useQuery({
-    queryKey: ["training-standing", workerId],
-    queryFn: () => get<TrainingItemStanding[]>(`/workers/${workerId}/training-standing`),
-  });
+  const standing = useQuery(trainingStandingQuery(workerId));
   const records = useQuery({
     queryKey: ["training-records", workerId],
     queryFn: () => get<TrainingRecord[]>(`/workers/${workerId}/training-records`),
@@ -61,6 +65,7 @@ export function TrainingPanel({ workerId }: { workerId: string }) {
   const [expiresOn, setExpiresOn] = useState("");
   const [certificateNumber, setCertificateNumber] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [recording, setRecording] = useState(false);
 
   const itemName = (id: string) => items.data?.find((i) => i.id === id)?.name ?? id;
 
@@ -94,6 +99,7 @@ export function TrainingPanel({ workerId }: { workerId: string }) {
       setExpiresOn("");
       setCertificateNumber("");
       setFile(null);
+      setRecording(false);
       refresh();
     },
   });
@@ -111,104 +117,121 @@ export function TrainingPanel({ workerId }: { workerId: string }) {
   const failure = record.error ?? verify.error ?? standing.error ?? records.error;
   const canRecord = itemId !== "" && completedOn !== "" && (file === null || file.size <= MAX_BYTES);
 
+  const closeRecord = () => {
+    setRecording(false);
+    // The file input is unmounted with the drawer, so forget the chosen file too.
+    setFile(null);
+    record.reset();
+  };
+
   return (
-    <div className="card">
-      <h2>Training</h2>
+    <div className="stack">
       <ErrorBanner error={failure ? errorText(failure) : null} />
 
-      <h3>Required training</h3>
-      <Table
-        rows={standing.data ?? []}
-        empty="No training is required for this worker's role."
-        columns={[
-          { header: "Item", cell: (s: TrainingItemStanding) => s.item_name },
-          {
-            header: "Standing",
-            cell: (s: TrainingItemStanding) => (
-              <span className={s.standing === "expired" || s.standing === "missing" ? "error" : undefined}>
-                {STANDING_LABELS[s.standing]}
-              </span>
-            ),
-          },
-        ]}
-      />
+      <Section title="Required training">
+        <Table
+          rows={standing.data ?? []}
+          empty="No training is required for this worker's role."
+          columns={[
+            { header: "Item", cell: (s: TrainingItemStanding) => s.item_name },
+            {
+              header: "Standing",
+              cell: (s: TrainingItemStanding) => <StatusBadge status={s.standing} label={STANDING_LABELS[s.standing]} />,
+            },
+          ]}
+        />
+      </Section>
 
-      <h3 style={{ marginTop: 24 }}>Completion records</h3>
-      <Table
-        rows={records.data ?? []}
-        empty="No completion records yet."
-        columns={[
-          { header: "Item", cell: (r: TrainingRecord) => itemName(r.item_id) },
-          { header: "Completed", cell: (r: TrainingRecord) => r.completed_on },
-          { header: "Expires", cell: (r: TrainingRecord) => r.expires_on ?? "Never" },
-          { header: "Certificate", cell: (r: TrainingRecord) => r.certificate_number ?? (r.document_id ? "Attached" : "—") },
-          {
-            header: "Verified",
-            cell: (r: TrainingRecord) =>
-              r.verified_by ? (
-                "Yes"
-              ) : canManage ? (
-                <button className="link" disabled={verify.isPending} onClick={() => verify.mutate(r.id)}>Verify</button>
-              ) : (
-                "No"
-              ),
-          },
-        ]}
-      />
+      <Section
+        title="Completion records"
+        action={canManage && (
+          <Button variant="secondary" size="sm" icon={Plus} onClick={() => setRecording(true)}>Record completion</Button>
+        )}
+      >
+        <Table
+          rows={records.data ?? []}
+          empty="No completion records yet."
+          columns={[
+            { header: "Item", cell: (r: TrainingRecord) => itemName(r.item_id) },
+            { header: "Completed", cell: (r: TrainingRecord) => r.completed_on },
+            { header: "Expires", cell: (r: TrainingRecord) => r.expires_on ?? "Never" },
+            { header: "Certificate", cell: (r: TrainingRecord) => r.certificate_number ?? (r.document_id ? "Attached" : "—") },
+            {
+              header: "Verified",
+              cell: (r: TrainingRecord) =>
+                r.verified_by ? (
+                  <StatusBadge status="yes" label="Verified" />
+                ) : canManage ? (
+                  <button className="link" disabled={verify.isPending} onClick={() => verify.mutate(r.id)}>Verify</button>
+                ) : (
+                  <StatusBadge status="no" label="Not verified" />
+                ),
+            },
+          ]}
+        />
+      </Section>
 
       {canManage && (
-        <form
-          className="form"
-          style={{ marginTop: 16 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!canRecord) return;
-            record.mutate({
-              body: {
-                item_id: itemId,
-                completed_on: completedOn,
-                expires_on: expiresOn === "" ? null : expiresOn,
-                certificate_number: certificateNumber.trim() === "" ? null : certificateNumber.trim(),
-              },
-              file: canUpload ? file : null,
-            });
-          }}
-        >
-          <h3>Record completion</h3>
-          <div className="row">
-            <Field label="Item">
-              <select value={itemId} onChange={(e) => setItemId(e.target.value)}>
-                <option value="">Choose an item</option>
-                {(items.data ?? []).filter((i) => i.active).map((i) => (
-                  <option key={i.id} value={i.id}>{i.name}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Completed on">
-              <input type="date" value={completedOn} onChange={(e) => setCompletedOn(e.target.value)} />
-            </Field>
-          </div>
-          <div className="row">
-            <Field label="Expires on">
-              <input type="date" value={expiresOn} onChange={(e) => setExpiresOn(e.target.value)} />
-            </Field>
-            <Field label="Certificate number">
-              <input value={certificateNumber} onChange={(e) => setCertificateNumber(e.target.value)} />
-            </Field>
-          </div>
-          {canUpload && (
-            <Field label="Certificate (PDF, image, text or HTML, up to 10 MB)" error={file && file.size > MAX_BYTES ? "The file must be at most 10 MB." : undefined}>
-              <input
-                type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.heic,.txt,.html"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
-            </Field>
-          )}
-          <button type="submit" disabled={record.isPending || !canRecord}>
-            {record.isPending ? "Saving…" : "Record completion"}
-          </button>
-        </form>
+        <Drawer open={recording} onClose={closeRecord} title="Record completion">
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!canRecord) return;
+              record.mutate({
+                body: {
+                  item_id: itemId,
+                  completed_on: completedOn,
+                  expires_on: expiresOn === "" ? null : expiresOn,
+                  certificate_number: certificateNumber.trim() === "" ? null : certificateNumber.trim(),
+                },
+                file: canUpload ? file : null,
+              });
+            }}
+          >
+            <ErrorBanner error={record.error ? errorText(record.error) : null} />
+            <div className="row">
+              <Field label="Item">
+                <select value={itemId} onChange={(e) => setItemId(e.target.value)}>
+                  <option value="">Choose an item</option>
+                  {(items.data ?? []).filter((i) => i.active).map((i) => (
+                    <option key={i.id} value={i.id}>{i.name}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Completed on">
+                <input type="date" value={completedOn} onChange={(e) => setCompletedOn(e.target.value)} />
+              </Field>
+            </div>
+            <div className="row">
+              <Field label="Expires on">
+                <input type="date" value={expiresOn} onChange={(e) => setExpiresOn(e.target.value)} />
+              </Field>
+              <Field label="Certificate number">
+                <input value={certificateNumber} onChange={(e) => setCertificateNumber(e.target.value)} />
+              </Field>
+            </div>
+            {canUpload && (
+              <Field
+                label="Certificate"
+                hint="PDF, image, text or HTML, up to 10 MB."
+                error={file && file.size > MAX_BYTES ? "The file must be at most 10 MB." : undefined}
+              >
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.heic,.txt,.html"
+                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                />
+              </Field>
+            )}
+            <div className="form-actions">
+              <button type="submit" disabled={record.isPending || !canRecord}>
+                {record.isPending ? "Saving…" : "Record completion"}
+              </button>
+              <Button variant="secondary" onClick={closeRecord}>Cancel</Button>
+            </div>
+          </form>
+        </Drawer>
       )}
     </div>
   );
