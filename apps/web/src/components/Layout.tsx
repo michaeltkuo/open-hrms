@@ -133,6 +133,7 @@ export function Layout() {
         <Brand />
       </header>
       <div className="scrim" onClick={() => setNavOpen(false)} />
+      <aside className="sidebar-col">
       <nav className="sidebar" aria-label="Main">
         <Brand />
         <div className="sidebar-nav">
@@ -169,6 +170,7 @@ export function Layout() {
           <small className="version">v{version.data?.version ?? "…"}</small>
         </div>
       </nav>
+      </aside>
       <main className="content">
         <div className="content-inner">
           <Outlet />

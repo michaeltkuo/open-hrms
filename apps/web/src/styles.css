@@ -124,10 +124,12 @@ hr { border: 0; border-top: 1px solid var(--border); margin: var(--s-5) 0; }
 /* ───────────────────────── 3. Layout ───────────────────────── */
 .shell { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); min-height: 100vh; }
 
+/* The column runs the full page height (background + border); the nav inside stays pinned. */
+.sidebar-col { background: var(--surface); border-right: 1px solid var(--border); }
 .sidebar {
-  position: sticky; top: 0; height: 100vh;
+  position: sticky; top: 0; height: 100vh; height: 100dvh;
   display: flex; flex-direction: column;
-  background: var(--surface); border-right: 1px solid var(--border);
+  background: var(--surface);
 }
 .sidebar-brand { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-5) var(--s-5) var(--s-4); font-weight: 650; font-size: var(--fs-md); color: var(--text); }
 .brand-mark { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius); background: var(--accent-solid); color: var(--accent-on); flex: none; }
@@ -193,8 +195,9 @@ hr { border: 0; border-top: 1px solid var(--border); margin: var(--s-5) 0; }
     background: var(--surface); border-bottom: 1px solid var(--border);
   }
   .topbar .sidebar-brand { padding: 0; }
+  .sidebar-col { display: contents; }
   .sidebar {
-    position: fixed; z-index: 40; left: 0; top: 0; width: min(var(--sidebar-w), 86vw);
+    position: fixed; z-index: 40; border-right: 1px solid var(--border); left: 0; top: 0; width: min(var(--sidebar-w), 86vw);
     transform: translateX(-100%); transition: transform 0.2s ease; box-shadow: var(--shadow-lg);
   }
   .shell.nav-open .sidebar { transform: none; }
