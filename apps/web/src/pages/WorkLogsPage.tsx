@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../lib/api";
 import type { Uuid, WorkLog, WorkLogStatus, Worker } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { ErrorBanner, Field, FilterBar, PageHeader, StatusBadge, Table } from "../components/ui";
 import { workerName } from "./WorkersPage";
 import { can, fmtDay, fmtHours, fmtMoney, useMe } from "./TimeEntriesPage";
 
@@ -49,17 +49,16 @@ export function WorkLogsPage() {
 
   return (
     <>
-      <PageHeader title="Work logs" />
-      <div className="row">
-        <label className="field">
-          <span>Status</span>
+      <PageHeader title="Work logs" description="Contractor work logs waiting for review, approved, or paid." />
+      <FilterBar>
+        <Field label="Status">
           <select value={status} onChange={(e) => setStatus(e.target.value as WorkLogStatus | "all")}>
             {FILTERS.map((f) => (
               <option key={f.value} value={f.value}>{f.label}</option>
             ))}
           </select>
-        </label>
-      </div>
+        </Field>
+      </FilterBar>
       <ErrorBanner error={logs.error ?? decide.error} />
       {logs.isLoading ? (
         <p className="muted">Loading…</p>
@@ -71,14 +70,14 @@ export function WorkLogsPage() {
             { header: "Contractor", cell: (l) => nameOf(l.worker_id) },
             { header: "Date", cell: (l) => fmtDay(l.work_date) },
             { header: "Description", cell: (l) => l.description },
-            { header: "Quantity", cell: (l) => l.quantity ?? "—" },
-            { header: "Hours", cell: (l) => fmtHours(l.minutes) },
-            { header: "Amount", cell: (l) => fmtMoney(l.amount) },
+            { header: "Quantity", align: "right", cell: (l) => l.quantity ?? "—" },
+            { header: "Hours", align: "right", cell: (l) => fmtHours(l.minutes) },
+            { header: "Amount", align: "right", cell: (l) => fmtMoney(l.amount) },
             {
               header: "Status",
               cell: (l) => (
                 <>
-                  {l.status}
+                  <StatusBadge status={l.status} label={l.status === "submitted" ? "Pending" : undefined} />
                   {l.decision_note && <small className="muted"><br />{l.decision_note}</small>}
                 </>
               ),
@@ -87,14 +86,14 @@ export function WorkLogsPage() {
               header: "",
               cell: (l) =>
                 canManage && l.status === "submitted" ? (
-                  <>
+                  <div className="row-actions">
                     <button className="link" disabled={decide.isPending} onClick={() => decide.mutate({ id: l.id, decision: "approve" })}>
                       Approve
-                    </button>{" "}
-                    <button className="link" disabled={decide.isPending} onClick={() => reject(l)}>
+                    </button>
+                    <button className="link danger" disabled={decide.isPending} onClick={() => reject(l)}>
                       Reject
                     </button>
-                  </>
+                  </div>
                 ) : null,
             },
           ]}

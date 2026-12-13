@@ -3,15 +3,28 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../lib/api";
 import type { Minutes, TimesheetView } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Send } from "lucide-react";
+import {
+  Alert,
+  Button,
+  DescriptionList,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  PageHeader,
+  Section,
+  StatusBadge,
+  Table,
+} from "../components/ui";
 
 /** Longest allowed timesheet comment, in characters (server limit). */
 const COMMENT_MAX = 1000;
 
 const hours = (m: Minutes) => (m / 60).toFixed(2);
-const fmtDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-const fmtWhen = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const words = (s: string) => s.replace(/_/g, " ");
+const fmtDate = (iso: string) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+const fmtWhen = (iso: string) =>
+  new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export function MyTimesheetPage() {
   const qc = useQueryClient();
@@ -32,63 +45,73 @@ export function MyTimesheetPage() {
 
   return (
     <div className="worker-portal">
-      <PageHeader title="My timesheet" />
+      <PageHeader title="My timesheet" back={{ to: "/me", label: "My home" }} />
       <ErrorBanner error={act.error ?? sheet.error} />
 
       {sheet.isPending && <p className="muted">Loading…</p>}
 
       {view && timesheetId && (
         <>
-          <section className="card">
-            <h2>
-              Pay period {fmtDate(view.period.start_date)} to {fmtDate(view.period.end_date)}
-            </h2>
-            <p className="muted">
-              Status: {words(view.timesheet.status)} · Pay date {fmtDate(view.period.pay_date)}
-              {view.timesheet.submitted_at ? ` · Submitted ${fmtWhen(view.timesheet.submitted_at)}` : ""}
-            </p>
-            <p>
-              <strong>Total: {hours(view.total)} hours</strong>
-              {view.exceptions > 0 && <span className="muted"> · {view.exceptions} item(s) flagged for review</span>}
-            </p>
-            {view.timesheet.status === "draft" && (
-              <button
-                disabled={act.isPending}
-                onClick={() => act.mutate({ path: `/timesheets/${timesheetId}/submit`, body: {} })}
-              >
-                Submit timesheet
-              </button>
+          <Section
+            title={`Pay period ${fmtDate(view.period.start_date)} to ${fmtDate(view.period.end_date)}`}
+            action={<StatusBadge status={view.timesheet.status} />}
+          >
+            <DescriptionList
+              layout="grid"
+              items={[
+                ["Total hours", <strong key="t">{hours(view.total)}</strong>],
+                ["Pay date", fmtDate(view.period.pay_date)],
+                ...(view.timesheet.submitted_at
+                  ? ([["Submitted", fmtWhen(view.timesheet.submitted_at)]] as [string, string][])
+                  : []),
+              ]}
+            />
+            {view.exceptions > 0 && (
+              <div className="mt-4">
+                <Alert tone="warning">{view.exceptions} item(s) flagged for review.</Alert>
+              </div>
             )}
-          </section>
+            {view.timesheet.status === "draft" && (
+              <div className="form-actions mt-4">
+                <Button
+                  className="big"
+                  icon={Send}
+                  disabled={act.isPending}
+                  onClick={() => act.mutate({ path: `/timesheets/${timesheetId}/submit`, body: {} })}
+                >
+                  Submit timesheet
+                </Button>
+              </div>
+            )}
+          </Section>
 
-          <section className="card">
-            <h2>Days</h2>
-            <Table
-              rows={view.days}
-              empty="No hours recorded this period."
-              columns={[
-                { header: "Date", cell: ([d]: [string, Minutes]) => fmtDate(d) },
-                { header: "Hours", cell: ([, m]: [string, Minutes]) => hours(m) },
-              ]}
-            />
-          </section>
+          <div className="grid-2 mt-6">
+            <Section title="Days">
+              <Table
+                rows={view.days}
+                empty="No hours recorded this period."
+                columns={[
+                  { header: "Date", cell: ([d]: [string, Minutes]) => fmtDate(d) },
+                  { header: "Hours", align: "right", cell: ([, m]: [string, Minutes]) => hours(m) },
+                ]}
+              />
+            </Section>
 
-          <section className="card">
-            <h2>Weeks</h2>
-            <Table
-              rows={view.weeks}
-              empty="No hours recorded this period."
-              columns={[
-                { header: "Week starting", cell: ([d]: [string, Minutes]) => fmtDate(d) },
-                { header: "Hours", cell: ([, m]: [string, Minutes]) => hours(m) },
-              ]}
-            />
-          </section>
+            <Section title="Weeks">
+              <Table
+                rows={view.weeks}
+                empty="No hours recorded this period."
+                columns={[
+                  { header: "Week starting", cell: ([d]: [string, Minutes]) => fmtDate(d) },
+                  { header: "Hours", align: "right", cell: ([, m]: [string, Minutes]) => hours(m) },
+                ]}
+              />
+            </Section>
+          </div>
 
-          <section className="card">
-            <h2>Comments</h2>
+          <Section title="Comments" className="mt-6">
             {view.timesheet.comments.length === 0 ? (
-              <p className="muted">No comments yet.</p>
+              <EmptyState compact>No comments yet.</EmptyState>
             ) : (
               <ul className="comment-list">
                 {view.timesheet.comments.map((c, i) => (
@@ -114,12 +137,14 @@ export function MyTimesheetPage() {
                 <Field label="Add a comment">
                   <textarea rows={3} maxLength={COMMENT_MAX} value={text} onChange={(e) => setText(e.target.value)} />
                 </Field>
-                <button type="submit" disabled={act.isPending || !commentValid}>
-                  Add comment
-                </button>
+                <div className="form-actions">
+                  <Button type="submit" variant="secondary" disabled={act.isPending || !commentValid}>
+                    Add comment
+                  </Button>
+                </div>
               </form>
             )}
-          </section>
+          </Section>
         </>
       )}
     </div>

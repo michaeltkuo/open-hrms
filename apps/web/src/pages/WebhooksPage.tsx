@@ -5,7 +5,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, get, patch, post } from "../lib/api";
 import type { CreatedWebhookSubscription, Uuid, WebhookDelivery, WebhookSubscription } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus, X } from "lucide-react";
+import { Alert, Button, Drawer, ErrorBanner, Field, PageHeader, Section, StatusBadge, Table } from "../components/ui";
 import { can, fieldError, fmtDateTime, useMe } from "./TimeEntriesPage";
 
 /** Event names the server emits today. `*` subscribes to every event. Extra names can be typed in too. */
@@ -39,7 +40,7 @@ export function WebhooksPage() {
     return (
       <>
         <PageHeader title="Webhooks" />
-        <p className="muted">Webhooks are available to the organization owner only.</p>
+        <Alert tone="info">Webhooks are available to the organization owner only.</Alert>
       </>
     );
   }
@@ -93,41 +94,45 @@ function WebhooksManager() {
     <>
       <PageHeader
         title="Webhooks"
+        description="Send events to your own systems as they happen."
         action={
-          <button
+          <Button
+            icon={Plus}
             onClick={() => {
               setRevealed(null);
               setCreating(true);
             }}
           >
             New webhook
-          </button>
+          </Button>
         }
       />
       <ErrorBanner error={subs.error ?? act.error ?? rotateMut.error} />
-      {notice && <div className="banner ok">{notice}</div>}
+      {notice && <Alert tone="success">{notice}</Alert>}
 
       {revealed && (
-        <section className="card">
-          <h2>Signing secret for {revealed.url}</h2>
-          <p>Copy this secret now. It is shown once and cannot be retrieved later.</p>
-          <code className="secret">{revealed.secret}</code>
-          <div className="row">
-            <button className="link" onClick={() => setRevealed(null)}>Dismiss</button>
-          </div>
-        </section>
+        <Section
+          className="mb-4"
+          title={`Signing secret for ${revealed.url}`}
+          action={<Button variant="ghost" size="sm" onClick={() => setRevealed(null)}>Dismiss</Button>}
+        >
+          <Alert tone="warning">Copy this secret now. It is shown once and cannot be retrieved later.</Alert>
+          <code className="secret mt-3">{revealed.secret}</code>
+        </Section>
       )}
 
-      {creating && (
-        <WebhookForm
-          onCreated={(c) => {
-            setCreating(false);
-            setRevealed(c);
-            refresh();
-          }}
-          onClose={() => setCreating(false)}
-        />
-      )}
+      <Drawer open={creating} onClose={() => setCreating(false)} title="New webhook">
+        {creating && (
+          <WebhookForm
+            onCreated={(c) => {
+              setCreating(false);
+              setRevealed(c);
+              refresh();
+            }}
+            onClose={() => setCreating(false)}
+          />
+        )}
+      </Drawer>
 
       {subs.isLoading ? (
         <p className="muted">Loading…</p>
@@ -138,19 +143,19 @@ function WebhooksManager() {
           columns={[
             { header: "URL", cell: (s) => s.url },
             { header: "Events", cell: (s) => s.events.join(", ") },
-            { header: "Active", cell: (s) => (s.active ? "Yes" : "No") },
+            { header: "Status", cell: (s) => <StatusBadge status={s.active ? "active" : "disabled"} /> },
             {
               header: "",
               cell: (s) => (
-                <>
-                  <button className="link" onClick={() => setSelectedId(s.id)}>Deliveries</button>{" "}
+                <div className="row-actions">
+                  <button className="link" onClick={() => setSelectedId(s.id)}>Deliveries</button>
                   <button
                     className="link"
                     disabled={act.isPending}
                     onClick={() => act.mutate({ path: `/webhooks/${s.id}`, method: "PATCH", body: { active: !s.active } })}
                   >
                     {s.active ? "Disable" : "Enable"}
-                  </button>{" "}
+                  </button>
                   <button
                     className="link"
                     disabled={act.isPending}
@@ -160,11 +165,11 @@ function WebhooksManager() {
                     }}
                   >
                     Send test
-                  </button>{" "}
+                  </button>
                   <button className="link" disabled={act.isPending} onClick={() => rotate(s)}>
                     Rotate secret
                   </button>
-                </>
+                </div>
               ),
             },
           ]}
@@ -172,11 +177,10 @@ function WebhooksManager() {
       )}
 
       {selectedId !== null && (
-        <section className="card">
-          <div className="page-header">
-            <h2>Deliveries</h2>
-            <button className="link" onClick={() => setSelectedId(null)}>Close</button>
-          </div>
+        <Section
+          title="Deliveries"
+          action={<Button variant="ghost" size="sm" icon={X} onClick={() => setSelectedId(null)}>Close</Button>}
+        >
           <ErrorBanner error={deliveries.error} />
           {deliveries.isLoading ? (
             <p className="muted">Loading…</p>
@@ -186,8 +190,8 @@ function WebhooksManager() {
               empty="No deliveries yet."
               columns={[
                 { header: "Event", cell: (d) => d.event },
-                { header: "Status", cell: (d) => d.status },
-                { header: "Attempts", cell: (d) => d.attempts },
+                { header: "Status", cell: (d) => <StatusBadge status={d.status} /> },
+                { header: "Attempts", align: "right", cell: (d) => d.attempts },
                 { header: "Response", cell: (d) => d.last_status ?? "none" },
                 { header: "Error", cell: (d) => d.last_error ?? "—" },
                 { header: "Created", cell: (d) => fmtDateTime(d.created_at) },
@@ -195,7 +199,7 @@ function WebhooksManager() {
               ]}
             />
           )}
-        </section>
+        </Section>
       )}
     </>
   );
@@ -231,13 +235,12 @@ function WebhookForm({
 
   return (
     <form
-      className="card form"
+      className="form"
       onSubmit={(e) => {
         e.preventDefault();
         create.mutate();
       }}
     >
-      <h2>New webhook</h2>
       <ErrorBanner error={create.error} />
       <Field label="Endpoint URL" error={fieldError(create.error, "url")}>
         <input type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
@@ -250,14 +253,14 @@ function WebhookForm({
           </label>
         ))}
       </fieldset>
-      <Field label="Other event names (comma separated)" error={fieldError(create.error, "events")}>
+      <Field label="Other event names" hint="Comma separated." error={fieldError(create.error, "events")}>
         <input value={extra} onChange={(e) => setExtra(e.target.value)} />
       </Field>
-      <div className="row">
+      <div className="form-actions">
         <button type="submit" disabled={create.isPending || url.trim() === "" || events.length === 0}>
           Create webhook
         </button>
-        <button type="button" className="link" onClick={onClose}>Cancel</button>
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
       </div>
     </form>
   );

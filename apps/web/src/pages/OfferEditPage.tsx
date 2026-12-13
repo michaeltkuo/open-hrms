@@ -2,7 +2,7 @@
  * One offer: a new draft (/offers/new) or an existing one (/offers/:id). Draft offers are editable; sent and
  * accepted offers are read-only and show their dates and links. Built by WP-215.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, get, getToken, patch, post } from "../lib/api";
@@ -25,7 +25,8 @@ import type {
   WorkLocation,
   WorkerType,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader } from "../components/ui";
+import { Eye, Plus, Send } from "lucide-react";
+import { Alert, Button, DescriptionList, EmptyState, ErrorBanner, Field, PageHeader, Section, StatusBadge, Tabs } from "../components/ui";
 
 // ---- Pay line editor (copied from AgreementsPanel so offers and agreements price the same way) ----
 
@@ -190,15 +191,15 @@ function PayLinesEditor({
             <span>Overtime eligible</span>
           </label>
           {lines.length > 1 && (
-            <button type="button" className="link" onClick={() => setLines(lines.filter((_, idx) => idx !== i))}>
+            <button type="button" className="link danger" onClick={() => setLines(lines.filter((_, idx) => idx !== i))}>
               Remove line
             </button>
           )}
         </fieldset>
       ))}
-      <button type="button" className="link" disabled={lines.length >= 20} onClick={() => setLines([...lines, newLine(defaultBasis)])}>
+      <Button variant="secondary" size="sm" icon={Plus} disabled={lines.length >= 20} onClick={() => setLines([...lines, newLine(defaultBasis)])}>
         Add pay line
-      </button>
+      </Button>
     </>
   );
 }
@@ -308,12 +309,12 @@ export function OfferEditPage() {
   if (!isNew && offer.error) {
     return (
       <>
-        <PageHeader title="Offer" />
+        <PageHeader back={{ to: "/offers", label: "Offers" }} title="Offer" />
         <ErrorBanner error={offer.error} />
       </>
     );
   }
-  if (!isNew && !offer.data) return <PageHeader title="Offer" />;
+  if (!isNew && !offer.data) return <PageHeader back={{ to: "/offers", label: "Offers" }} title="Offer" />;
   // Remounting per offer id gives the editor fresh state from the saved offer.
   return <OfferEditor key={id} offer={isNew ? null : (offer.data ?? null)} />;
 }
@@ -334,6 +335,7 @@ function OfferEditor({ offer }: { offer: Offer | null }) {
   const [letter, setLetter] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [tab, setTab] = useState<"details" | "letter">("details");
 
   const contractor = form.workerType === "contractor";
   const defaultBasis: PayLineBasis = contractor ? "project_fee" : "hourly";
@@ -399,6 +401,7 @@ function OfferEditor({ offer }: { offer: Offer | null }) {
     setActionError(null);
     try {
       setLetter(await fetchProtected(`/offers/${offer.id}/letter`));
+      setTab("letter");
     } catch (e) {
       setActionError(e);
     }
@@ -446,270 +449,297 @@ function OfferEditor({ offer }: { offer: Offer | null }) {
   const set = <K extends keyof OfferForm>(k: K, v: OfferForm[K]) => setForm((f) => ({ ...f, [k]: v }));
   const busy = save.isPending || send.isPending || voidOffer.isPending;
 
+  const showLetterTab = offer !== null && (offer.status !== "void" || letter !== null);
+  const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-US") : null);
+  const summary: [ReactNode, ReactNode][] = [];
+  if (offer) {
+    summary.push(
+      ["Status", <StatusBadge status={offer.status} />],
+      ["Sent", fmt(offer.sent_at) ?? "Not sent"],
+      ["Responded", fmt(offer.responded_at) ?? "—"],
+      ["Start date", offer.start_date],
+      ["Expires", offer.expires_on],
+    );
+    if (offer.decline_reason) summary.push(["Decline reason", offer.decline_reason]);
+    if (offer.worker_id) summary.push(["Worker", <Link to={`/workers/${offer.worker_id}`}>Open worker record</Link>]);
+    if (offer.document_id) {
+      const documentId = offer.document_id;
+      summary.push([
+        "Signed document",
+        <button type="button" className="link" onClick={() => doDownloadSigned(documentId, `offer-${offer.candidate_last_name}.html`)}>
+          Download signed document
+        </button>,
+      ]);
+    }
+  }
+
   return (
     <>
-      <PageHeader title={offer ? `${offer.candidate_first_name} ${offer.candidate_last_name}` : "New offer"} />
-      {notice && <div className="banner notice">{notice}</div>}
+      <PageHeader
+        back={{ to: "/offers", label: "Offers" }}
+        title={offer ? `${offer.candidate_first_name} ${offer.candidate_last_name}` : "New offer"}
+        description={offer ? undefined : "Drafts can be edited until they are sent."}
+        action={
+          offer &&
+          !readOnly && (
+            <>
+              <Button variant="ghost" onClick={doVoid} disabled={busy}>
+                Void offer
+              </Button>
+              <Button icon={Send} onClick={doSend} disabled={busy}>
+                Send offer
+              </Button>
+            </>
+          )
+        }
+      />
+      {notice && <Alert tone="success">{notice}</Alert>}
       {err && !err.fields.length && <ErrorBanner error={err} />}
       {err && err.fields.length > 0 && (
-        <ul className="error">
-          {err.fields.map((f) => (
-            <li key={`${f.field}-${f.message}`}>
-              {f.field}: {f.message}
-            </li>
-          ))}
-        </ul>
+        <Alert tone="danger">
+          <ul className="mt-0">
+            {err.fields.map((f) => (
+              <li key={`${f.field}-${f.message}`}>
+                {f.field}: {f.message}
+              </li>
+            ))}
+          </ul>
+        </Alert>
       )}
       {!err && actionError !== null && <ErrorBanner error={actionError} />}
 
       {offer && (
-        <div className="card">
-          <h2>Status: {offer.status}</h2>
-          <dl>
-            <dt>Sent</dt>
-            <dd>{offer.sent_at ? new Date(offer.sent_at).toLocaleString("en-US") : "Not sent"}</dd>
-            <dt>Responded</dt>
-            <dd>{offer.responded_at ? new Date(offer.responded_at).toLocaleString("en-US") : "—"}</dd>
-            {offer.decline_reason && (
-              <>
-                <dt>Decline reason</dt>
-                <dd>{offer.decline_reason}</dd>
-              </>
-            )}
-            {offer.worker_id && (
-              <>
-                <dt>Worker</dt>
-                <dd>
-                  <Link to={`/workers/${offer.worker_id}`}>Open worker record</Link>
-                </dd>
-              </>
-            )}
-            {offer.document_id && (
-              <>
-                <dt>Signed document</dt>
-                <dd>
-                  <button
-                    type="button"
-                    className="link"
-                    onClick={() => doDownloadSigned(offer.document_id ?? "", `offer-${offer.candidate_last_name}.html`)}
-                  >
-                    Download signed document
-                  </button>
-                </dd>
-              </>
-            )}
-          </dl>
-          {readOnly && offer.status !== "void" && (
-            <div className="row-actions">
-              <button type="button" onClick={doPreview} disabled={busy}>
-                View letter
-              </button>
-            </div>
-          )}
+        <Section>
+          <DescriptionList layout="grid" items={summary} />
+        </Section>
+      )}
+
+      {showLetterTab && (
+        <div className="mt-6">
+          <Tabs
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { key: "details", label: "Offer details" },
+              { key: "letter", label: "Letter" },
+            ]}
+          />
         </div>
       )}
-      {letter !== null && (
-        <iframe
+
+      {showLetterTab && tab === "letter" && (
+        <Section
           title="Offer letter"
-          sandbox=""
-          srcDoc={letter}
-          style={{ width: "100%", height: 520, border: "1px solid var(--border)", borderRadius: 6, background: "#fff" }}
-        />
+          action={
+            offer.status !== "void" && (
+              <Button variant="secondary" icon={Eye} onClick={doPreview} disabled={busy}>
+                {readOnly ? "View letter" : "Preview letter"}
+              </Button>
+            )
+          }
+        >
+          {letter !== null ? (
+            <iframe title="Offer letter" sandbox="" srcDoc={letter} className="frame tall" />
+          ) : (
+            <EmptyState compact>Open the letter to see it here.</EmptyState>
+          )}
+        </Section>
       )}
 
-      <form
-        className="card form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setNotice(null);
-          setActionError(null);
-          save.mutate();
-        }}
-      >
-        {/* A disabled fieldset disables every control inside it: sent and accepted offers are read-only. */}
-        <fieldset disabled={readOnly || busy} className="form" style={{ border: "none", padding: 0, margin: 0 }}>
-          <h2>Candidate</h2>
-          <div className="row">
-            <Field label="First name" error={err?.field("candidate_first_name")}>
-              <input value={form.candidateFirst} onChange={(e) => set("candidateFirst", e.target.value)} />
-            </Field>
-            <Field label="Last name" error={err?.field("candidate_last_name")}>
-              <input value={form.candidateLast} onChange={(e) => set("candidateLast", e.target.value)} />
-            </Field>
-          </div>
-          <Field label="Email" error={err?.field("candidate_email")}>
-            <input type="email" value={form.candidateEmail} onChange={(e) => set("candidateEmail", e.target.value)} />
-          </Field>
+      {(!showLetterTab || tab === "details") && (
+        <form
+          className={offer && !showLetterTab ? "mt-6" : undefined}
+          onSubmit={(e) => {
+            e.preventDefault();
+            setNotice(null);
+            setActionError(null);
+            save.mutate();
+          }}
+        >
+          {/* A disabled fieldset disables every control inside it: sent and accepted offers are read-only. */}
+          <fieldset disabled={readOnly || busy} className="form stack">
+            <Section title="Candidate">
+              <div className="form">
+                <div className="row">
+                  <Field label="First name" error={err?.field("candidate_first_name")}>
+                    <input value={form.candidateFirst} onChange={(e) => set("candidateFirst", e.target.value)} />
+                  </Field>
+                  <Field label="Last name" error={err?.field("candidate_last_name")}>
+                    <input value={form.candidateLast} onChange={(e) => set("candidateLast", e.target.value)} />
+                  </Field>
+                </div>
+                <Field label="Email" error={err?.field("candidate_email")}>
+                  <input type="email" value={form.candidateEmail} onChange={(e) => set("candidateEmail", e.target.value)} />
+                </Field>
+              </div>
+            </Section>
 
-          <h2>Engagement</h2>
-          <div className="row">
-            <Field label="Worker type" error={err?.field("worker_type")}>
-              <select value={form.workerType} onChange={(e) => set("workerType", e.target.value as WorkerType)}>
-                <option value="employee">Employee</option>
-                <option value="contractor">Contractor</option>
-              </select>
-            </Field>
-            {contractor ? (
-              <Field label="Contractor type" error={err?.field("contractor_entity")}>
-                <select value={form.contractorEntity} onChange={(e) => set("contractorEntity", e.target.value as ContractorEntity)}>
-                  <option value="individual">Individual</option>
-                  <option value="business">Business</option>
-                </select>
-              </Field>
-            ) : (
-              <Field label="FLSA status" error={err?.field("flsa_status")}>
-                <select value={form.flsa} onChange={(e) => set("flsa", e.target.value as FlsaStatus)}>
-                  <option value="non_exempt">Non-exempt</option>
-                  <option value="exempt">Exempt</option>
-                </select>
-              </Field>
+            <Section title="Engagement">
+              <div className="form">
+                <div className="row">
+                  <Field label="Worker type" error={err?.field("worker_type")}>
+                    <select value={form.workerType} onChange={(e) => set("workerType", e.target.value as WorkerType)}>
+                      <option value="employee">Employee</option>
+                      <option value="contractor">Contractor</option>
+                    </select>
+                  </Field>
+                  {contractor ? (
+                    <Field label="Contractor type" error={err?.field("contractor_entity")}>
+                      <select value={form.contractorEntity} onChange={(e) => set("contractorEntity", e.target.value as ContractorEntity)}>
+                        <option value="individual">Individual</option>
+                        <option value="business">Business</option>
+                      </select>
+                    </Field>
+                  ) : (
+                    <Field label="FLSA status" error={err?.field("flsa_status")}>
+                      <select value={form.flsa} onChange={(e) => set("flsa", e.target.value as FlsaStatus)}>
+                        <option value="non_exempt">Non-exempt</option>
+                        <option value="exempt">Exempt</option>
+                      </select>
+                    </Field>
+                  )}
+                </div>
+                {contractor && form.contractorEntity === "business" && (
+                  <Field label="Business name" error={err?.field("business_name")}>
+                    <input value={form.businessName} onChange={(e) => set("businessName", e.target.value)} />
+                  </Field>
+                )}
+                <Field label={contractor ? "Contracting entity" : "Legal employer"} error={err?.field("legal_employer_id")}>
+                  <select
+                    value={form.legalEmployerId}
+                    onChange={(e) => setForm((f) => ({ ...f, legalEmployerId: e.target.value, locationId: "" }))}
+                  >
+                    <option value="">Choose…</option>
+                    {(employers.data ?? []).map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <div className="row">
+                  <Field label="Work location" error={err?.field("home_location_id")}>
+                    <select value={form.locationId} onChange={(e) => set("locationId", e.target.value)}>
+                      <option value="">None</option>
+                      {locationsHere.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Department" error={err?.field("department_id")}>
+                    <select value={form.departmentId} onChange={(e) => set("departmentId", e.target.value)}>
+                      <option value="">None</option>
+                      {(departments.data ?? []).map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Manager" error={err?.field("manager_id")}>
+                    <select value={form.managerId} onChange={(e) => set("managerId", e.target.value)}>
+                      <option value="">None</option>
+                      {(workers.data ?? []).map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.preferred_name ?? w.legal_first_name} {w.legal_last_name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+                <Field label="Letter template" error={err?.field("template_id")}>
+                  <select value={form.templateId} onChange={(e) => set("templateId", e.target.value)}>
+                    <option value="">Choose…</option>
+                    {(templates.data ?? [])
+                      .filter((t) => t.active)
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+                <fieldset className="checks">
+                  <legend>Job roles (up to {MAX_ROLES})</legend>
+                  {(roles.data ?? []).map((r) => (
+                    <label key={r.id} className="field check">
+                      <input
+                        type="checkbox"
+                        checked={form.roleIds.includes(r.id)}
+                        onChange={(e) =>
+                          set(
+                            "roleIds",
+                            e.target.checked ? [...form.roleIds, r.id].slice(0, MAX_ROLES) : form.roleIds.filter((x) => x !== r.id),
+                          )
+                        }
+                      />
+                      <span>{r.name}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              </div>
+            </Section>
+
+            <Section title="Pay" description={stateCode === "" ? "Choose a legal employer to see pay warnings." : undefined}>
+              <div className="form">
+                {check.data && check.data.errors.length > 0 && (
+                  <Alert tone="danger" title="Fix these pay lines">
+                    <ul>
+                      {check.data.errors.map((x, i) => (
+                        <li key={i}>
+                          {x.field}: {x.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </Alert>
+                )}
+                {check.data && check.data.warnings.length > 0 && (
+                  <Alert tone="warning" title="Warnings (saved anyway)">
+                    <ul>
+                      {check.data.warnings.map((w, i) => (
+                        <li key={i}>{warningText(w)}</li>
+                      ))}
+                    </ul>
+                  </Alert>
+                )}
+                <PayLinesEditor lines={form.lines} setLines={(lines) => set("lines", lines)} roles={roles.data ?? []} defaultBasis={defaultBasis} err={err} />
+                {form.lines.some((l) => l.roleId) && (
+                  <p className="muted small">Roles priced: {[...new Set(form.lines.map((l) => l.roleId).filter(Boolean))].map(roleName).join(", ")}</p>
+                )}
+              </div>
+            </Section>
+
+            <Section title="Dates and terms">
+              <div className="form">
+                <div className="row">
+                  <Field label="Start date" error={err?.field("start_date")}>
+                    <input type="date" value={form.startDate} onChange={(e) => set("startDate", e.target.value)} />
+                  </Field>
+                  <Field label="Offer expires on" error={err?.field("expires_on")}>
+                    <input type="date" value={form.expiresOn} onChange={(e) => set("expiresOn", e.target.value)} />
+                  </Field>
+                </div>
+                <Field label="Custom clauses (optional)" error={err?.field("custom_clauses")}>
+                  <textarea rows={5} value={form.customClauses} onChange={(e) => set("customClauses", e.target.value)} />
+                </Field>
+              </div>
+            </Section>
+
+            {!readOnly && (
+              <div className="form-actions">
+                <button type="submit">{offer ? "Save draft" : "Create draft"}</button>
+                {offer && (
+                  <Button variant="secondary" icon={Eye} onClick={doPreview}>
+                    Preview letter
+                  </Button>
+                )}
+              </div>
             )}
-          </div>
-          {contractor && form.contractorEntity === "business" && (
-            <Field label="Business name" error={err?.field("business_name")}>
-              <input value={form.businessName} onChange={(e) => set("businessName", e.target.value)} />
-            </Field>
-          )}
-          <Field label={contractor ? "Contracting entity" : "Legal employer"} error={err?.field("legal_employer_id")}>
-            <select
-              value={form.legalEmployerId}
-              onChange={(e) => setForm((f) => ({ ...f, legalEmployerId: e.target.value, locationId: "" }))}
-            >
-              <option value="">Choose…</option>
-              {(employers.data ?? []).map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <div className="row">
-            <Field label="Work location" error={err?.field("home_location_id")}>
-              <select value={form.locationId} onChange={(e) => set("locationId", e.target.value)}>
-                <option value="">None</option>
-                {locationsHere.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Department" error={err?.field("department_id")}>
-              <select value={form.departmentId} onChange={(e) => set("departmentId", e.target.value)}>
-                <option value="">None</option>
-                {(departments.data ?? []).map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Manager" error={err?.field("manager_id")}>
-              <select value={form.managerId} onChange={(e) => set("managerId", e.target.value)}>
-                <option value="">None</option>
-                {(workers.data ?? []).map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.preferred_name ?? w.legal_first_name} {w.legal_last_name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <Field label="Letter template" error={err?.field("template_id")}>
-            <select value={form.templateId} onChange={(e) => set("templateId", e.target.value)}>
-              <option value="">Choose…</option>
-              {(templates.data ?? [])
-                .filter((t) => t.active)
-                .map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-            </select>
-          </Field>
-          <fieldset className="checks">
-            <legend>Job roles (up to {MAX_ROLES})</legend>
-            {(roles.data ?? []).map((r) => (
-              <label key={r.id} className="field check">
-                <input
-                  type="checkbox"
-                  checked={form.roleIds.includes(r.id)}
-                  onChange={(e) =>
-                    set(
-                      "roleIds",
-                      e.target.checked ? [...form.roleIds, r.id].slice(0, MAX_ROLES) : form.roleIds.filter((x) => x !== r.id),
-                    )
-                  }
-                />
-                <span>{r.name}</span>
-              </label>
-            ))}
           </fieldset>
-
-          <h2>Pay</h2>
-          {stateCode === "" && <p className="muted">Choose a legal employer to see pay warnings.</p>}
-          {check.data && check.data.errors.length > 0 && (
-            <div className="banner error">
-              <strong>Fix these pay lines</strong>
-              <ul>
-                {check.data.errors.map((x, i) => (
-                  <li key={i}>
-                    {x.field}: {x.message}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {check.data && check.data.warnings.length > 0 && (
-            <div className="banner warn">
-              <strong>Warnings (saved anyway)</strong>
-              <ul>
-                {check.data.warnings.map((w, i) => (
-                  <li key={i}>{warningText(w)}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <PayLinesEditor lines={form.lines} setLines={(lines) => set("lines", lines)} roles={roles.data ?? []} defaultBasis={defaultBasis} err={err} />
-          {form.lines.some((l) => l.roleId) && (
-            <p className="muted">Roles priced: {[...new Set(form.lines.map((l) => l.roleId).filter(Boolean))].map(roleName).join(", ")}</p>
-          )}
-
-          <h2>Dates and terms</h2>
-          <div className="row">
-            <Field label="Start date" error={err?.field("start_date")}>
-              <input type="date" value={form.startDate} onChange={(e) => set("startDate", e.target.value)} />
-            </Field>
-            <Field label="Offer expires on" error={err?.field("expires_on")}>
-              <input type="date" value={form.expiresOn} onChange={(e) => set("expiresOn", e.target.value)} />
-            </Field>
-          </div>
-          <Field label="Custom clauses (optional)" error={err?.field("custom_clauses")}>
-            <textarea rows={5} value={form.customClauses} onChange={(e) => set("customClauses", e.target.value)} />
-          </Field>
-
-          {!readOnly && (
-            <div className="row-actions">
-              <button type="submit">{offer ? "Save draft" : "Create draft"}</button>
-              {offer && (
-                <button type="button" onClick={doPreview}>
-                  Preview letter
-                </button>
-              )}
-              {offer && (
-                <button type="button" onClick={doSend} disabled={save.isPending}>
-                  Send offer
-                </button>
-              )}
-              {offer && (
-                <button type="button" className="link" onClick={doVoid}>
-                  Void offer
-                </button>
-              )}
-            </div>
-          )}
-        </fieldset>
-      </form>
+        </form>
+      )}
     </>
   );
 }

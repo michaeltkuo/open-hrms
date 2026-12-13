@@ -5,7 +5,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, patch, post } from "../lib/api";
 import type { Frequency, LegalEmployer, NewPaySchedule, PayPeriod, PaySchedule, UpdatePaySchedule, Uuid } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus, X } from "lucide-react";
+import { Alert, Button, Drawer, ErrorBanner, Field, FilterBar, PageHeader, Section, StatusBadge, Table } from "../components/ui";
 import { can, fieldError, fmtDay, isoDay, useMe } from "./TimeEntriesPage";
 
 const FREQUENCIES: Record<Frequency, string> = {
@@ -56,39 +57,44 @@ export function PaySchedulesPage() {
 
   const selected = schedules.data?.find((s) => s.id === selectedId);
 
+  const closeForm = () => {
+    setCreating(false);
+    setEditing(null);
+  };
+
   return (
     <>
       <PageHeader
         title="Pay schedules"
+        description="How often each employer pays, and the pay periods that follow."
         action={
           canManage ? (
-            <button
+            <Button
+              icon={Plus}
               onClick={() => {
                 setEditing(null);
                 setCreating(true);
               }}
             >
               New schedule
-            </button>
+            </Button>
           ) : undefined
         }
       />
       <ErrorBanner error={schedules.error ?? toggle.error ?? generate.error} />
 
-      {creating && canManage && (
-        <ScheduleForm
-          key="new"
-          employers={employers.data ?? []}
-          onClose={() => setCreating(false)}
-        />
-      )}
-      {editing && canManage && (
-        <ScheduleForm
-          key={editing.id}
-          schedule={editing}
-          employers={employers.data ?? []}
-          onClose={() => setEditing(null)}
-        />
+      {canManage && (
+        <Drawer
+          open={creating || editing !== null}
+          onClose={closeForm}
+          title={editing ? `Edit ${editing.name}` : "New pay schedule"}
+        >
+          {editing ? (
+            <ScheduleForm key={editing.id} schedule={editing} employers={employers.data ?? []} onClose={closeForm} />
+          ) : (
+            <ScheduleForm key="new" employers={employers.data ?? []} onClose={closeForm} />
+          )}
+        </Drawer>
       )}
 
       <Table<PaySchedule>
@@ -100,15 +106,15 @@ export function PaySchedulesPage() {
           { header: "Frequency", cell: (s) => FREQUENCIES[s.frequency] },
           { header: "Anchor start", cell: (s) => fmtDay(s.anchor_start) },
           { header: "Pay date", cell: (s) => `${s.pay_day_offset_days} days after period end` },
-          { header: "Active", cell: (s) => (s.active ? "Yes" : "No") },
+          { header: "Status", cell: (s) => <StatusBadge status={s.active ? "active" : "inactive"} /> },
           {
             header: "",
+            key: "actions",
             cell: (s) => (
-              <>
+              <div className="row-actions">
                 <button className="link" onClick={() => setSelectedId(s.id)}>Periods</button>
                 {canManage && (
                   <>
-                    {" "}
                     <button
                       className="link"
                       onClick={() => {
@@ -117,27 +123,27 @@ export function PaySchedulesPage() {
                       }}
                     >
                       Edit
-                    </button>{" "}
+                    </button>
                     <button className="link" disabled={toggle.isPending} onClick={() => toggle.mutate(s)}>
                       {s.active ? "Deactivate" : "Activate"}
                     </button>
                   </>
                 )}
-              </>
+              </div>
             ),
           },
         ]}
       />
 
       {selected && (
-        <section className="card">
-          <div className="page-header">
-            <h2>Periods: {selected.name}</h2>
-            <button className="link" onClick={() => setSelectedId(null)}>Close</button>
-          </div>
+        <Section
+          className="mt-6"
+          title={`Periods: ${selected.name}`}
+          action={<Button variant="ghost" size="sm" icon={X} onClick={() => setSelectedId(null)}>Close</Button>}
+        >
           {canManage && (
             <form
-              className="row"
+              className="filter-bar"
               onSubmit={(e) => {
                 e.preventDefault();
                 generate.mutate();
@@ -149,26 +155,26 @@ export function PaySchedulesPage() {
               <button type="submit" disabled={generate.isPending}>Generate periods</button>
             </form>
           )}
-          <div className="row">
+          <FilterBar>
             <Field label="From">
               <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
             </Field>
             <Field label="To">
               <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
             </Field>
-          </div>
+          </FilterBar>
           <ErrorBanner error={periods.error} />
           <Table<PayPeriod>
             rows={periods.data ?? []}
-            empty="No periods in this range. Generate them through a date above."
+            empty={canManage ? "No periods in this range. Generate them through a date above." : "No periods in this range."}
             columns={[
               { header: "Start", cell: (p) => fmtDay(p.start_date) },
               { header: "End", cell: (p) => fmtDay(p.end_date) },
               { header: "Pay date", cell: (p) => fmtDay(p.pay_date) },
-              { header: "Status", cell: (p) => p.status },
+              { header: "Status", cell: (p) => <StatusBadge status={p.status} /> },
             ]}
           />
-        </section>
+        </Section>
       )}
     </>
   );
@@ -218,21 +224,20 @@ function ScheduleForm({
 
   return (
     <form
-      className="card form"
+      className="form"
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate();
       }}
     >
-      <h2>{schedule ? `Edit ${schedule.name}` : "New pay schedule"}</h2>
       {err && !(err instanceof ApiError && err.fields.length > 0) && <ErrorBanner error={err} />}
       <Field label="Name" error={fieldError(err, "name")}>
         <input required value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
       {schedule ? (
-        <p className="muted">
+        <Alert tone="info">
           {FREQUENCIES[schedule.frequency]} from {fmtDay(schedule.anchor_start)}. Frequency and anchor date cannot be changed.
-        </p>
+        </Alert>
       ) : (
         <>
           <Field label="Legal employer" error={fieldError(err, "legal_employer_id")}>
@@ -251,24 +256,24 @@ function ScheduleForm({
                 ))}
               </select>
             </Field>
-            <Field label="Anchor start (first day of a period)" error={fieldError(err, "anchor_start")}>
+            <Field label="Anchor start" hint="First day of a period." error={fieldError(err, "anchor_start")}>
               <input type="date" required value={anchor} onChange={(e) => setAnchor(e.target.value)} />
             </Field>
           </div>
         </>
       )}
-      <Field label="Pay date: days after period end (0 to 31)" error={fieldError(err, "pay_day_offset_days")}>
+      <Field label="Pay date offset" hint="Days after period end, 0 to 31." error={fieldError(err, "pay_day_offset_days")}>
         <input type="number" required min={0} max={31} value={offset} onChange={(e) => setOffset(e.target.value)} />
       </Field>
       {schedule && (
-        <label className="field">
-          <span>Active</span>
+        <label className="field check">
           <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+          <span>Active</span>
         </label>
       )}
-      <div className="row">
+      <div className="form-actions">
         <button type="submit" disabled={save.isPending}>{schedule ? "Save changes" : "Create schedule"}</button>
-        <button type="button" className="link" onClick={onClose}>Cancel</button>
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
       </div>
     </form>
   );

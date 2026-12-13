@@ -15,7 +15,20 @@ import type {
   Uuid,
   WorkerDocument,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Upload } from "lucide-react";
+import {
+  Alert,
+  Button,
+  Drawer,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  PageHeader,
+  Section,
+  StatusBadge,
+  Table,
+  Tabs,
+} from "../components/ui";
 
 const STANDING: Record<TrainingStanding, string> = {
   current: "Current",
@@ -60,7 +73,12 @@ function readBase64(file: File): Promise<string> {
   });
 }
 
+type TrainingTab = "standing" | "assignments" | "records";
+
 export function MyTrainingPage() {
+  const [tab, setTab] = useState<TrainingTab>("standing");
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
   const me = useQuery({ queryKey: ["me"], queryFn: () => get<SessionUser>("/me") });
   const training = useQuery({ queryKey: ["my-training"], queryFn: () => get<TrainingSummary>("/me/training") });
   // Every active item a worker may certify, not only the required ones. Refused without a worker record.
@@ -74,77 +92,144 @@ export function MyTrainingPage() {
   const itemName = (id: Uuid) =>
     items.find((s) => s.item_id === id)?.item_name ?? choices.data?.find((c) => c.id === id)?.name ?? "Unknown item";
 
+  const assignments = training.data?.assignments ?? [];
+  const records = training.data?.records ?? [];
+  const workerId = me.data?.worker_id ?? null;
+
   return (
     <div className="worker-portal">
-      <PageHeader title="My training" />
+      <PageHeader
+        title="My training"
+        back={{ to: "/me", label: "My home" }}
+        action={
+          workerId ? (
+            <Button
+              icon={Upload}
+              onClick={() => {
+                setSaved(false);
+                setUploadOpen(true);
+              }}
+            >
+              Upload certificate
+            </Button>
+          ) : undefined
+        }
+      />
       <ErrorBanner error={training.error} />
+      {me.data && me.data.worker_id === null && (
+        <Alert tone="info">Your worker record could not be found, so you cannot upload a certificate.</Alert>
+      )}
+      {saved && <Alert tone="success">Certificate saved.</Alert>}
       {training.isPending && <p className="muted">Loading training…</p>}
 
-      <section className="card portal-task">
-        <h2>My standing</h2>
-        <Table
-          rows={items}
-          empty="No required training."
-          columns={[
-            { header: "Item", cell: (r: TrainingItemStanding) => r.item_name },
-            { header: "Standing", cell: (r: TrainingItemStanding) => STANDING[r.standing] },
-          ]}
-        />
-      </section>
+      <Tabs
+        label="Training sections"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "standing", label: "Standing", count: items.length },
+          { key: "assignments", label: "Assignments", count: assignments.length },
+          { key: "records", label: "Records", count: records.length },
+        ]}
+      />
 
-      <section className="card portal-task">
-        <h2>My assignments</h2>
-        <Table
-          rows={training.data?.assignments ?? []}
-          empty="No assignments."
-          columns={[
-            { header: "Item", cell: (r: TrainingAssignment) => itemName(r.item_id) },
-            { header: "Due", cell: (r: TrainingAssignment) => formatDay(r.due_on) },
-            { header: "Status", cell: (r: TrainingAssignment) => ASSIGNMENT_STATUS[r.status] },
-          ]}
-        />
-      </section>
+      {tab === "standing" && (
+        <Section title="My standing">
+          <Table
+            rows={items}
+            empty="No required training."
+            columns={[
+              { header: "Item", cell: (r: TrainingItemStanding) => r.item_name },
+              {
+                header: "Standing",
+                cell: (r: TrainingItemStanding) => <StatusBadge status={r.standing} label={STANDING[r.standing]} />,
+              },
+            ]}
+          />
+        </Section>
+      )}
 
-      <section className="card portal-task">
-        <h2>My records</h2>
-        <Table
-          rows={training.data?.records ?? []}
-          empty="No completions on record."
-          columns={[
-            { header: "Item", cell: (r: TrainingRecord) => itemName(r.item_id) },
-            { header: "Completed", cell: (r: TrainingRecord) => formatDay(r.completed_on) },
-            { header: "Expires", cell: (r: TrainingRecord) => (r.expires_on ? formatDay(r.expires_on) : "Never") },
-            { header: "Certificate no.", cell: (r: TrainingRecord) => r.certificate_number ?? "" },
-            { header: "Verified", cell: (r: TrainingRecord) => (r.verified_by ? "Yes" : "Pending") },
-          ]}
-        />
-      </section>
+      {tab === "assignments" && (
+        <Section title="My assignments">
+          <Table
+            rows={assignments}
+            empty="No assignments."
+            columns={[
+              { header: "Item", cell: (r: TrainingAssignment) => itemName(r.item_id) },
+              { header: "Due", cell: (r: TrainingAssignment) => formatDay(r.due_on) },
+              {
+                header: "Status",
+                cell: (r: TrainingAssignment) => (
+                  <StatusBadge
+                    status={r.status === "open" ? "assigned" : r.status}
+                    label={ASSIGNMENT_STATUS[r.status]}
+                  />
+                ),
+              },
+            ]}
+          />
+        </Section>
+      )}
 
-      <section className="card portal-task">
-        <h2>Upload a certificate</h2>
-        {me.data && me.data.worker_id === null && (
-          <p className="muted">Your worker record could not be found, so you cannot upload a certificate.</p>
-        )}
+      {tab === "records" && (
+        <Section title="My records">
+          <Table
+            rows={records}
+            empty="No completions on record."
+            columns={[
+              { header: "Item", cell: (r: TrainingRecord) => itemName(r.item_id) },
+              { header: "Completed", cell: (r: TrainingRecord) => formatDay(r.completed_on) },
+              { header: "Expires", cell: (r: TrainingRecord) => (r.expires_on ? formatDay(r.expires_on) : "Never") },
+              { header: "Certificate no.", cell: (r: TrainingRecord) => r.certificate_number ?? "" },
+              {
+                header: "Verified",
+                cell: (r: TrainingRecord) =>
+                  r.verified_by ? <StatusBadge status="yes" label="Yes" /> : <StatusBadge status="pending" />,
+              },
+            ]}
+          />
+        </Section>
+      )}
+
+      <Drawer open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload a certificate">
         <ErrorBanner error={choices.error} />
-        {me.data?.worker_id && choices.data && choices.data.length === 0 && (
-          <p className="muted">No training items to certify yet.</p>
+        {choices.isPending && <p className="muted">Loading…</p>}
+        {workerId && choices.data && choices.data.length === 0 && (
+          <EmptyState compact>No training items to certify yet.</EmptyState>
         )}
-        {me.data?.worker_id && choices.data && choices.data.length > 0 && (
-          <UploadForm workerId={me.data.worker_id} items={choices.data} />
+        {workerId && choices.data && choices.data.length > 0 && (
+          <UploadForm
+            workerId={workerId}
+            items={choices.data}
+            onSaved={() => {
+              setSaved(true);
+              setUploadOpen(false);
+            }}
+            onCancel={() => setUploadOpen(false)}
+          />
         )}
-      </section>
+      </Drawer>
     </div>
   );
 }
 
-function UploadForm({ workerId, items }: { workerId: Uuid; items: MyTrainingItem[] }) {
+function UploadForm({
+  workerId,
+  items,
+  onSaved,
+  onCancel,
+}: {
+  workerId: Uuid;
+  items: MyTrainingItem[];
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
   const qc = useQueryClient();
   const [itemId, setItemId] = useState(items[0]?.id ?? "");
   const [completedOn, setCompletedOn] = useState("");
   const [expiresOn, setExpiresOn] = useState("");
   const [certificateNumber, setCertificateNumber] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [saved, setSaved] = useState(false);
 
   const upload = useMutation({
     mutationFn: async () => {
@@ -175,7 +260,7 @@ function UploadForm({ workerId, items }: { workerId: Uuid; items: MyTrainingItem
       });
     },
     onSuccess: () => {
-      setSaved(true);
+      onSaved();
       setFile(null);
       setCompletedOn("");
       setExpiresOn("");
@@ -186,16 +271,14 @@ function UploadForm({ workerId, items }: { workerId: Uuid; items: MyTrainingItem
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    setSaved(false);
     upload.mutate();
   }
 
   const serverError = upload.error instanceof ApiError ? upload.error.field("completed_on") : undefined;
 
   return (
-    <form className="form portal-panel" onSubmit={submit}>
+    <form className="form" onSubmit={submit}>
       <ErrorBanner error={upload.error} />
-      {saved && <div className="banner ok">Certificate saved.</div>}
       <Field label="Item">
         <select value={itemId} onChange={(e) => setItemId(e.target.value)} required>
           {items.map((s) => (
@@ -214,7 +297,7 @@ function UploadForm({ workerId, items }: { workerId: Uuid; items: MyTrainingItem
       <Field label="Certificate number (optional)">
         <input value={certificateNumber} onChange={(e) => setCertificateNumber(e.target.value)} maxLength={100} />
       </Field>
-      <Field label="Certificate file (PDF, PNG or JPEG)">
+      <Field label="Certificate file" hint="PDF, PNG or JPEG, up to 10 MB">
         <input
           type="file"
           accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
@@ -222,10 +305,13 @@ function UploadForm({ workerId, items }: { workerId: Uuid; items: MyTrainingItem
           required
         />
       </Field>
-      <div className="row actions">
-        <button type="submit" disabled={upload.isPending || file === null || completedOn === ""}>
+      <div className="form-actions">
+        <Button type="submit" icon={Upload} disabled={upload.isPending || file === null || completedOn === ""}>
           {upload.isPending ? "Uploading…" : "Upload certificate"}
-        </button>
+        </Button>
+        <Button variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
       </div>
     </form>
   );

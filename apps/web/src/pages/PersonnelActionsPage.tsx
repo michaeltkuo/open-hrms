@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, get, post } from "../lib/api";
 import type { ActionStatus, ActionType, ChangeField, DecisionInput, PersonnelAction, Worker } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { ErrorBanner, Field, FilterBar, PageHeader, StatusBadge, Table, humanize } from "../components/ui";
 import { workerName } from "./WorkersPage";
 
 export const ACTION_TYPES: ActionType[] = [
@@ -73,7 +73,6 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "all", label: "All" },
 ];
 
-const words = (s: string) => s.replace(/_/g, " ");
 const day = (iso: string) => new Date(iso).toLocaleDateString();
 
 /** Table of personnel actions. `worker` adds a worker column; `buttons` adds a row-actions column. */
@@ -96,12 +95,12 @@ export function ActionsTable({
       header: "Status",
       cell: (a: PersonnelAction) => (
         <>
-          {words(a.status)}
+          <StatusBadge status={a.status} />
           {a.decision_note && <small className="muted"><br />{a.decision_note}</small>}
         </>
       ),
     },
-    { header: "Reason", cell: (a: PersonnelAction) => words(a.reason_code) },
+    { header: "Reason", cell: (a: PersonnelAction) => humanize(a.reason_code) },
     { header: "Requested", cell: (a: PersonnelAction) => day(a.created_at) },
     ...(buttons ? [{ header: "", cell: buttons }] : []),
   ];
@@ -145,32 +144,31 @@ export function PersonnelActionsPage() {
 
   return (
     <>
-      <PageHeader title="Personnel actions" />
-      <div className="row">
-        <label className="field">
-          <span>Status</span>
+      <PageHeader title="Personnel actions" description="Hires, changes and terminations awaiting a decision." />
+      <FilterBar>
+        <Field label="Status">
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             {STATUS_FILTERS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
-        </label>
-      </div>
+        </Field>
+      </FilterBar>
       <ErrorBanner error={list.error ?? act.error} />
       <ActionsTable
         rows={list.data ?? []}
         empty="No personnel actions match this filter."
         worker={(a) => <Link to={`/workers/${a.worker_id}`}>{nameOf(a.worker_id)}</Link>}
         buttons={(a) => (
-          <>
+          <div className="row-actions">
             {a.status === "pending" && (
               <>
-                <button className="link" onClick={() => act.mutate({ path: `/personnel-actions/${a.id}/approve` })}>Approve</button>{" "}
-                <button className="link" onClick={() => reject(a)}>Reject</button>{" "}
+                <button className="link" onClick={() => act.mutate({ path: `/personnel-actions/${a.id}/approve` })}>Approve</button>
+                <button className="link" onClick={() => reject(a)}>Reject</button>
               </>
             )}
             {canCancel(a.status) && (
               <button className="link" onClick={() => act.mutate({ path: `/personnel-actions/${a.id}/cancel` })}>Cancel</button>
             )}
-          </>
+          </div>
         )}
       />
     </>

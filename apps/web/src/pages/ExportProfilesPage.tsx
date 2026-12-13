@@ -13,7 +13,8 @@ import type {
   ExportProfileUpdate,
   PayEarningType,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Alert, Badge, Button, Drawer, ErrorBanner, Field, PageHeader, StatusBadge, Table } from "../components/ui";
 import { can, useMe } from "./TimeEntriesPage";
 import { EARNING_TYPES, labelOf } from "./PayRunsPage";
 
@@ -90,6 +91,7 @@ export function ExportProfilesPage() {
   const [editing, setEditing] = useState<ExportProfile | null>(null);
   const [form, setForm] = useState<ProfileForm>(emptyForm);
   const [notice, setNotice] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
 
   const profiles = useQuery({
     queryKey: ["export-profiles"],
@@ -100,11 +102,23 @@ export function ExportProfilesPage() {
   const cancelEdit = () => {
     setEditing(null);
     setForm(emptyForm());
+    setOpen(false);
+  };
+  const closeDrawer = () => {
+    cancelEdit();
+    save.reset();
+  };
+  const startNew = () => {
+    setEditing(null);
+    setForm(emptyForm());
+    setNotice(null);
+    setOpen(true);
   };
   const startEdit = (p: ExportProfile) => {
     setEditing(p);
     setForm(formFrom(p));
     setNotice(null);
+    setOpen(true);
   };
 
   const save = useMutation({
@@ -153,9 +167,13 @@ export function ExportProfilesPage() {
 
   return (
     <>
-      <PageHeader title="Export profiles" />
+      <PageHeader
+        title="Export profiles"
+        description="Column layouts and earning codes for payroll exports."
+        action={canManage ? <Button icon={Plus} onClick={startNew}>Add profile</Button> : undefined}
+      />
       <ErrorBanner error={profiles.error} />
-      {notice && <div className="banner ok">{notice}</div>}
+      {notice && <Alert tone="success">{notice}</Alert>}
 
       {canManage && (
         <Table<ExportProfile>
@@ -163,28 +181,34 @@ export function ExportProfilesPage() {
           empty="No export profiles yet."
           columns={[
             { header: "Name", cell: (p) => p.name },
-            { header: "Kind", cell: (p) => (p.builtin ? "Built-in (read only)" : "Custom") },
+            { header: "Kind", cell: (p) => (p.builtin ? <Badge dot={false}>Built-in (read only)</Badge> : <Badge tone="info" dot={false}>Custom</Badge>) },
             { header: "Granularity", cell: (p) => labelOf(p.granularity) },
             { header: "Columns", cell: (p) => p.columns.map((c) => c.header).join(", ") || "—" },
-            { header: "Contractors", cell: (p) => (p.include_contractors ? "Included" : "Excluded") },
+            { header: "Contractors", cell: (p) => <StatusBadge status={p.include_contractors ? "included" : "excluded"} /> },
             { header: "Date format", cell: (p) => p.date_format },
             {
               header: "",
-              cell: (p) => (p.builtin ? null : <button className="link" onClick={() => startEdit(p)}>Edit</button>),
+              key: "actions",
+              cell: (p) =>
+                p.builtin ? null : (
+                  <div className="row-actions">
+                    <button className="link" onClick={() => startEdit(p)}>Edit</button>
+                  </div>
+                ),
             },
           ]}
         />
       )}
 
       {canManage && (
+        <Drawer open={open} onClose={closeDrawer} wide title={editing ? `Edit ${editing.name}` : "Add custom profile"}>
         <form
-          className="card form"
+          className="form"
           onSubmit={(e) => {
             e.preventDefault();
             save.mutate();
           }}
         >
-          <h2>{editing ? `Edit ${editing.name}` : "Add custom profile"}</h2>
           {err && !err.fields.length && <ErrorBanner error={err} />}
 
           <div className="row">
@@ -198,7 +222,7 @@ export function ExportProfilesPage() {
                 ))}
               </select>
             </Field>
-            <Field label="Date format (strftime)" error={err?.field("date_format")}>
+            <Field label="Date format" hint="strftime, e.g. %Y-%m-%d" error={err?.field("date_format")}>
               <input value={form.dateFormat} onChange={(e) => setForm({ ...form, dateFormat: e.target.value })} />
             </Field>
           </div>
@@ -207,7 +231,7 @@ export function ExportProfilesPage() {
             <span>Include contractors</span>
           </label>
 
-          <fieldset>
+          <fieldset className="field">
             <legend>Columns, in print order</legend>
             {err?.field("columns") && <small className="error">{err.field("columns")}</small>}
             {form.columns.map((c, i) => (
@@ -223,13 +247,16 @@ export function ExportProfilesPage() {
                 <button type="button" className="link" onClick={() => removeColumn(i)}>Remove</button>
               </div>
             ))}
-            <button type="button" className="link" onClick={addColumn}>Add column</button>
+            <div className="mt-2">
+              <Button variant="secondary" size="sm" icon={Plus} onClick={addColumn}>Add column</Button>
+            </div>
           </fieldset>
 
-          <fieldset>
-            <legend>Payroll earning codes (blank leaves a type out)</legend>
+          <fieldset className="field">
+            <legend>Payroll earning codes</legend>
+            <small className="hint">A blank code leaves that earning type out.</small>
             {err?.field("earning_codes") && <small className="error">{err.field("earning_codes")}</small>}
-            <div className="row">
+            <div className="grid-2 mt-2">
               {EARNING_TYPES.map((t) => (
                 <Field key={t} label={labelOf(t)}>
                   <input value={form.codes[t]} onChange={(e) => setForm({ ...form, codes: { ...form.codes, [t]: e.target.value } })} />
@@ -238,15 +265,16 @@ export function ExportProfilesPage() {
             </div>
           </fieldset>
 
-          <div className="row-actions">
+          <div className="form-actions">
             <button type="submit" disabled={save.isPending}>
               {editing ? "Save changes" : "Add profile"}
             </button>
-            {editing && <button type="button" className="link" onClick={cancelEdit}>Cancel</button>}
+            <Button variant="secondary" onClick={closeDrawer}>Cancel</Button>
           </div>
         </form>
+        </Drawer>
       )}
-      {!canManage && <p className="muted">Export profiles are managed by a payroll admin.</p>}
+      {!canManage && <Alert tone="info">Export profiles are managed by a payroll admin.</Alert>}
     </>
   );
 }

@@ -6,7 +6,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, patch, post } from "../lib/api";
 import type { AccessRole, LegalEmployer, NewWorkerDocument, Worker, WorkerDocument, YearEndForm, YearEndFormKind, YearEndFormStatus, YearEndSummary } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Download } from "lucide-react";
+import { Alert, Button, EmptyState, ErrorBanner, Field, FilterBar, PageHeader, Section, StatCard, StatusBadge, Table } from "../components/ui";
 import { can, fmtMoney, useMe } from "./TimeEntriesPage";
 import { workerName } from "./WorkersPage";
 import { readFileBase64 } from "../components/TrainingPanel";
@@ -97,42 +98,50 @@ export function YearEndPage() {
 
   return (
     <>
-      <PageHeader title="Year end" />
+      <PageHeader
+        title="Year end"
+        description="Prepare, track and file each year's W-2 and 1099-NEC forms."
+        action={
+          canManage || canSensitive ? (
+            <>
+              {canSensitive && (
+                <Button
+                  variant="secondary"
+                  icon={Download}
+                  onClick={() => download1099.mutate()}
+                  disabled={!yearValid || employerId === "" || download1099.isPending}
+                >
+                  1099-NEC CSV
+                </Button>
+              )}
+              {canManage && (
+                <Button onClick={() => prepare.mutate()} disabled={!yearValid || employerId === "" || prepare.isPending}>
+                  Prepare {year}
+                </Button>
+              )}
+            </>
+          ) : undefined
+        }
+      />
       <ErrorBanner error={failure} />
-      {notice && <div className="banner ok">{notice}</div>}
+      {notice && <Alert tone="success">{notice}</Alert>}
 
-      <div className="row">
+      <FilterBar>
         <Field label="Tax year">
           <input type="number" min={2000} max={2100} value={year} onChange={(e) => setYear(Number(e.target.value))} />
         </Field>
-        <label className="field">
-          <span>Legal employer</span>
+        <Field label="Legal employer">
           <select value={employerId} onChange={(e) => setEmployerId(e.target.value)}>
             <option value="">Choose an employer</option>
             {(employers.data ?? []).map((e) => (
               <option key={e.id} value={e.id}>{e.name}</option>
             ))}
           </select>
-        </label>
-      </div>
-
-      {(canManage || canSensitive) && (
-        <div className="row">
-          {canManage && (
-            <button onClick={() => prepare.mutate()} disabled={!yearValid || employerId === "" || prepare.isPending}>
-              Prepare {year}
-            </button>
-          )}
-          {canSensitive && (
-            <button className="link" onClick={() => download1099.mutate()} disabled={!yearValid || employerId === "" || download1099.isPending}>
-              Download 1099-NEC CSV
-            </button>
-          )}
-        </div>
-      )}
+        </Field>
+      </FilterBar>
 
       {employerId === "" ? (
-        <p className="muted">Choose a legal employer to see its forms for {year}.</p>
+        <EmptyState compact>Choose a legal employer to see its forms for {year}.</EmptyState>
       ) : forms.isLoading ? (
         <p className="muted">Loading…</p>
       ) : (
@@ -142,7 +151,7 @@ export function YearEndPage() {
           columns={[
             { header: "Form", cell: (f) => kindLabel(f.kind) },
             { header: "Worker", cell: (f) => nameOf(f.worker_id) },
-            { header: "Amount", cell: (f) => fmtMoney(f.box1_or_wages) },
+            { header: "Amount", align: "right", cell: (f) => fmtMoney(f.box1_or_wages) },
             {
               header: "Status",
               cell: (f) =>
@@ -158,18 +167,17 @@ export function YearEndPage() {
                     ))}
                   </select>
                 ) : (
-                  labelOf(f.status)
+                  <StatusBadge status={f.status} />
                 ),
             },
             { header: "Filed document", cell: (f) => (f.document_id ? "Attached" : "—") },
             { header: "Notes", cell: (f) => f.notes ?? "—" },
             {
-              header: "",
+              header: canAttach ? "Attach filed document" : "",
+              key: "attach",
               cell: (f) =>
                 canAttach ? (
-                  <label className="field">
-                    <span>Attach filed document</span>
-                    <input
+                  <input
                       type="file"
                       aria-label="Attach filed document"
                       disabled={attach.isPending}
@@ -179,34 +187,32 @@ export function YearEndPage() {
                         if (file) attach.mutate({ form: f, file });
                       }}
                     />
-                  </label>
                 ) : null,
             },
           ]}
         />
       )}
 
-      <section className="card">
-        <h2>{year} summary (all employers)</h2>
+      <Section title={`${year} summary`} description="All employers.">
         <ErrorBanner error={summary.error} />
         {summary.data && (
           <>
+            <div className="stats">
+              <StatCard label="W-2 total" value={fmtMoney(sumCents("w2"))} hint={`${totalFor("w2").length} worker(s)`} />
+              <StatCard label="1099-NEC total" value={fmtMoney(sumCents("nec1099"))} hint={`${totalFor("nec1099").length} worker(s)`} />
+            </div>
             <Table
               rows={summary.data.counts}
               empty="Nothing is prepared for this year yet."
               columns={[
                 { header: "Form", cell: (c) => kindLabel(c.kind) },
-                { header: "Status", cell: (c) => labelOf(c.status) },
-                { header: "Forms", cell: (c) => c.count },
+                { header: "Status", cell: (c) => <StatusBadge status={c.status} /> },
+                { header: "Forms", align: "right", cell: (c) => c.count },
               ]}
             />
-            <p className="muted">
-              W-2 total {fmtMoney(sumCents("w2"))} across {totalFor("w2").length} worker(s). 1099-NEC total{" "}
-              {fmtMoney(sumCents("nec1099"))} across {totalFor("nec1099").length} worker(s).
-            </p>
           </>
         )}
-      </section>
+      </Section>
     </>
   );
 }

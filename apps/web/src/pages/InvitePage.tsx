@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { ApiError, api, setToken } from "../lib/api";
 import type { InviteView } from "../lib/types";
-import { ErrorBanner, Field } from "../components/ui";
+import { ErrorBanner, Field, PublicPage } from "../components/ui";
 
 const MIN_PASSWORD = 10;
 
@@ -41,19 +41,19 @@ export function InvitePage() {
 
   if (invite.error instanceof ApiError && invite.error.status === 404) {
     return (
-      <main className="public-page card">
+      <PublicPage narrow>
         <h1>Invite not available</h1>
         <p>This invite link is invalid or has expired. Ask your administrator to send a new one.</p>
-      </main>
+      </PublicPage>
     );
   }
 
   if (!invite.data) {
     return (
-      <main className="public-page card">
+      <PublicPage narrow>
         <ErrorBanner error={invite.error} />
         {invite.isPending && <p className="muted">Loading your invite…</p>}
-      </main>
+      </PublicPage>
     );
   }
 
@@ -61,25 +61,23 @@ export function InvitePage() {
   const serverError = accept.error instanceof ApiError ? accept.error.field("password") : undefined;
 
   return (
-    <main className="public-page card">
+    <PublicPage narrow>
       <h1>Set up your account</h1>
-      <p>
-        Welcome to {v.organization_name}. You are setting up the account for <strong>{v.email}</strong>.
+      <p className="lead">
+        Welcome to {v.organization_name}. Choose a password for <strong>{v.email}</strong>.
       </p>
       <form className="form" onSubmit={submit}>
         <ErrorBanner error={localError ?? accept.error} />
-        <Field label={`Password (at least ${MIN_PASSWORD} characters)`} error={serverError}>
+        <Field label="Password" hint={`At least ${MIN_PASSWORD} characters.`} error={serverError}>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required />
         </Field>
         <Field label="Confirm password">
           <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" required />
         </Field>
-        <div className="row actions">
-          <button type="submit" disabled={accept.isPending}>
-            {accept.isPending ? "Saving…" : "Set password and continue"}
-          </button>
-        </div>
+        <button type="submit" disabled={accept.isPending}>
+          {accept.isPending ? "Saving…" : "Set password and continue"}
+        </button>
       </form>
-    </main>
+    </PublicPage>
   );
 }

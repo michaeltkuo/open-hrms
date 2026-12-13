@@ -7,7 +7,8 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { ApiError, getToken, get, post } from "../lib/api";
 import type { FieldError } from "../lib/api";
 import type { LegalEmployer, PayEarningType, PayRun, PayRunStatus, PaySchedule, PayPeriod, Uuid } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, FilterBar, PageHeader, StatusBadge, Table, humanize } from "../components/ui";
 import { can, fmtDay, fmtMoney, useMe } from "./TimeEntriesPage";
 
 export const PAY_RUN_STATUSES: PayRunStatus[] = ["draft", "review", "locked", "exported"];
@@ -33,10 +34,7 @@ export const EARNING_TYPES: PayEarningType[] = [
 ];
 
 /** A snake_case API word as a label, e.g. `time_off_paid` → `Time off paid`. */
-export const labelOf = (s: string) => {
-  const spaced = s.replace(/_/g, " ");
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
-};
+export const labelOf = humanize;
 
 /** "Mon, Jan 4, 2027 – Fri, Jan 15, 2027 (paid Mon, Jan 20, 2027)". */
 export const periodLabel = (p: PayPeriod) => `${fmtDay(p.start_date)} – ${fmtDay(p.end_date)} (paid ${fmtDay(p.pay_date)})`;
@@ -104,6 +102,7 @@ export function PayRunsPage() {
   const [scheduleId, setScheduleId] = useState<Uuid | "">("");
   const [periodId, setPeriodId] = useState<Uuid | "">("");
   const [notes, setNotes] = useState("");
+  const [open, setOpen] = useState(false);
 
   const index = usePayPeriodIndex(canRead);
   const employers = useQuery({ queryKey: ["legal-employers"], queryFn: () => get<LegalEmployer[]>("/legal-employers") });
@@ -118,6 +117,7 @@ export function PayRunsPage() {
     onSuccess: () => {
       setPeriodId("");
       setNotes("");
+      setOpen(false);
       qc.invalidateQueries({ queryKey: ["pay-runs"] });
     },
   });
@@ -128,53 +128,60 @@ export function PayRunsPage() {
     const p = index.byId.get(id);
     return p ? periodLabel(p) : id;
   };
+  const closeDrawer = () => {
+    setOpen(false);
+    create.reset();
+  };
   const schedulePeriods = index.periods.filter((p) => p.schedule_id === scheduleId);
 
   return (
     <>
-      <PageHeader title="Pay runs" />
+      <PageHeader
+        title="Pay runs"
+        description={canManage || !canRead ? "Review, lock and export payroll for each pay period." : "Pay runs are created by a payroll admin."}
+        action={canManage ? <Button icon={Plus} onClick={() => setOpen(true)}>Create pay run</Button> : undefined}
+      />
       <ErrorBanner error={runs.error ?? index.error ?? employers.error} />
 
-      <div className="row">
-        <label className="field">
-          <span>Status</span>
+      <FilterBar>
+        <Field label="Status">
           <select value={status} onChange={(e) => setStatus(e.target.value as PayRunStatus | "")}>
             <option value="">All statuses</option>
             {PAY_RUN_STATUSES.map((s) => (
               <option key={s} value={s}>{labelOf(s)}</option>
             ))}
           </select>
-        </label>
-      </div>
+        </Field>
+      </FilterBar>
 
       {runs.isLoading ? (
         <p className="muted">Loading…</p>
       ) : (
         <Table<PayRun>
           rows={runs.data ?? []}
-          empty="No pay runs yet. Create one for a pay period below."
+          empty={canManage ? "No pay runs yet. Create one for a pay period." : "No pay runs yet."}
+          emptyAction={canManage ? <Button variant="secondary" icon={Plus} onClick={() => setOpen(true)}>Create pay run</Button> : undefined}
           columns={[
             { header: "Pay period", cell: (r) => periodOf(r.pay_period_id) },
             { header: "Legal employer", cell: (r) => employerName(r.legal_employer_id) },
-            { header: "Status", cell: (r) => labelOf(r.status) },
-            { header: "Workers", cell: (r) => r.worker_count },
-            { header: "Gross", cell: (r) => fmtMoney(r.gross_total) },
-            { header: "Open", cell: (r) => <Link to={`/pay-runs/${r.id}`}>Open</Link> },
+            { header: "Status", cell: (r) => <StatusBadge status={r.status} /> },
+            { header: "Workers", align: "right", cell: (r) => r.worker_count },
+            { header: "Gross", align: "right", cell: (r) => fmtMoney(r.gross_total) },
+            { header: "", key: "open", cell: (r) => <div className="row-actions"><Link to={`/pay-runs/${r.id}`}>Open</Link></div> },
           ]}
         />
       )}
 
       {canManage && (
-        <form
-          className="card form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            create.mutate();
-          }}
-        >
-          <h2>Create pay run</h2>
-          {err && !err.fields.length && <ErrorBanner error={err} />}
-          <div className="row">
+        <Drawer open={open} onClose={closeDrawer} title="Create pay run">
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              create.mutate();
+            }}
+          >
+            {err && !err.fields.length && <ErrorBanner error={err} />}
             <Field label="Pay schedule">
               <select
                 value={scheduleId}
@@ -197,16 +204,18 @@ export function PayRunsPage() {
                 ))}
               </select>
             </Field>
-          </div>
-          <Field label="Notes (optional)" error={err?.field("notes")}>
-            <input value={notes} onChange={(e) => setNotes(e.target.value)} />
-          </Field>
-          <button type="submit" disabled={periodId === "" || create.isPending}>
-            Create pay run
-          </button>
-        </form>
+            <Field label="Notes (optional)" error={err?.field("notes")}>
+              <input value={notes} onChange={(e) => setNotes(e.target.value)} />
+            </Field>
+            <div className="form-actions">
+              <button type="submit" disabled={periodId === "" || create.isPending}>
+                Create pay run
+              </button>
+              <Button variant="secondary" onClick={closeDrawer}>Cancel</Button>
+            </div>
+          </form>
+        </Drawer>
       )}
-      {!canManage && canRead && <p className="muted">Pay runs are created by a payroll admin.</p>}
     </>
   );
 }

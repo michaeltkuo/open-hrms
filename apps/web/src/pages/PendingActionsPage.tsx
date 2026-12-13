@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../lib/api";
 import type { PendingAction } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { ErrorBanner, PageHeader, Table, humanize } from "../components/ui";
 
 const formatWhen = (iso: string) => new Date(iso).toLocaleString("en-US");
 
@@ -40,27 +40,26 @@ export function PendingActionsPage() {
 
   return (
     <>
-      <PageHeader title="Pending agent actions" />
-      <p className="muted">Agents propose these changes. Nothing happens until a person approves it.</p>
+      <PageHeader title="Pending agent actions" description="Agents propose these changes. Nothing happens until a person approves it." />
       <ErrorBanner error={pending.error ?? approve.error ?? reject.error ?? localError} />
       <Table
         rows={pending.data ?? []}
         empty="No pending actions."
         columns={[
           { header: "Summary", cell: (a) => a.summary },
-          { header: "Kind", cell: (a) => a.kind },
+          { header: "Kind", cell: (a) => humanize(a.kind) },
           { header: "Requested at", cell: (a) => formatWhen(a.created_at) },
           {
             header: "",
             cell: (a) => (
-              <>
+              <div className="row-actions">
                 <button className="link" onClick={() => approve.mutate(a)} disabled={approve.isPending || reject.isPending}>
                   Approve
-                </button>{" "}
-                <button className="link" onClick={() => rejectWithNote(a)} disabled={approve.isPending || reject.isPending}>
+                </button>
+                <button className="link danger" onClick={() => rejectWithNote(a)} disabled={approve.isPending || reject.isPending}>
                   Reject
                 </button>
-              </>
+              </div>
             ),
           },
         ]}

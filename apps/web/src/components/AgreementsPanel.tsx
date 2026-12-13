@@ -12,7 +12,8 @@ import type {
   PayLineBasis,
   AgreementLineInput,
 } from "../lib/types";
-import { Field, Table } from "./ui";
+import { Plus } from "lucide-react";
+import { Alert, Button, Drawer, Field, Section, StatusBadge, Table } from "./ui";
 
 const BASES: { value: PayLineBasis; label: string }[] = [
   { value: "hourly", label: "Hourly" },
@@ -121,6 +122,7 @@ export function AgreementsPanel({ workerId, workerType }: { workerId: string; wo
   const [lines, setLines] = useState<LineForm[]>([newLine(defaultBasis)]);
   const [warnings, setWarnings] = useState<AgreementWarning[]>([]);
   const [saved, setSaved] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
 
   const agreements = history.data ?? [];
   const todayStr = today();
@@ -142,6 +144,7 @@ export function AgreementsPanel({ workerId, workerType }: { workerId: string; wo
       setWarnings(res.warnings);
       setSaved(`Saved version ${res.agreement.version}, effective ${res.agreement.effective_date}.`);
       setLines([newLine(defaultBasis)]);
+      setOpen(false);
       qc.invalidateQueries({ queryKey: ["agreements", workerId] });
     },
   });
@@ -150,148 +153,176 @@ export function AgreementsPanel({ workerId, workerType }: { workerId: string; wo
   const setLine = (i: number, patch: Partial<LineForm>) =>
     setLines(lines.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
 
+  const close = () => {
+    setOpen(false);
+    create.reset();
+  };
+
   return (
-    <div className="card">
-      <h2>Compensation</h2>
-      {current ? (
-        <>
-          <p>
-            Current version {current.version}, effective {current.effective_date}.
-          </p>
-          <Table
-            rows={current.lines}
-            empty="No pay lines."
-            columns={[
-              { header: "Role", cell: (l) => roleName(l.role_id) },
-              { header: "Basis", cell: (l) => basisLabel(l.basis) },
-              { header: "Amount", cell: (l) => lineAmount(l) },
-              { header: "Overtime eligible", cell: (l) => (l.overtime_eligible ? "Yes" : "No") },
-            ]}
-          />
-        </>
-      ) : (
-        <p className="muted">No compensation agreement in effect today.</p>
-      )}
-
-      <h3>History</h3>
-      <Table
-        rows={[...agreements].sort((a, b) => b.version - a.version)}
-        empty="No agreement versions yet."
-        columns={[
-          { header: "Version", cell: (a) => a.version },
-          { header: "Effective", cell: (a) => a.effective_date },
-          { header: "Pay lines", cell: (a) => a.lines.length },
-          { header: "Recorded", cell: (a) => new Date(a.created_at).toLocaleString("en-US") },
-        ]}
-      />
-
-      <form
-        className="form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setSaved(null);
-          setWarnings([]);
-          create.mutate();
-        }}
-      >
-        <h3>New version</h3>
-        {err && <div className="banner error">{err.message}</div>}
-        {err && err.fields.length > 0 && (
-          <ul className="error">
-            {err.fields.map((f) => (
-              <li key={`${f.field}-${f.message}`}>
-                {f.field}: {f.message}
-              </li>
+    <div className="stack">
+      {warnings.length > 0 && (
+        <Alert tone="warning" title="Warnings (saved anyway)">
+          <ul>
+            {warnings.map((w, i) => (
+              <li key={i}>{warningText(w)}</li>
             ))}
           </ul>
-        )}
-        {warnings.length > 0 && (
-          <div className="banner warn">
-            <strong>Warnings (saved anyway)</strong>
-            <ul>
-              {warnings.map((w, i) => (
-                <li key={i}>{warningText(w)}</li>
+        </Alert>
+      )}
+      {saved && <Alert tone="success">{saved}</Alert>}
+
+      <Section
+        title="Compensation"
+        description={current ? `Current version ${current.version}, effective ${current.effective_date}.` : undefined}
+        action={
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={Plus}
+            onClick={() => {
+              setSaved(null);
+              setWarnings([]);
+              setOpen(true);
+            }}
+          >
+            New version
+          </Button>
+        }
+      >
+        <Table
+          rows={current?.lines ?? []}
+          empty={current ? "No pay lines." : "No compensation agreement in effect today."}
+          columns={[
+            { header: "Role", cell: (l) => roleName(l.role_id) },
+            { header: "Basis", cell: (l) => basisLabel(l.basis) },
+            { header: "Amount", align: "right", cell: (l) => lineAmount(l) },
+            {
+              header: "Overtime eligible",
+              cell: (l) => <StatusBadge status={l.overtime_eligible ? "yes" : "no"} label={l.overtime_eligible ? "Yes" : "No"} />,
+            },
+          ]}
+        />
+      </Section>
+
+      <Section title="History">
+        <Table
+          rows={[...agreements].sort((a, b) => b.version - a.version)}
+          empty="No agreement versions yet."
+          columns={[
+            { header: "Version", align: "right", cell: (a) => a.version },
+            { header: "Effective", cell: (a) => a.effective_date },
+            { header: "Pay lines", align: "right", cell: (a) => a.lines.length },
+            { header: "Recorded", cell: (a) => new Date(a.created_at).toLocaleString("en-US") },
+          ]}
+        />
+      </Section>
+
+      <Drawer open={open} onClose={close} title="New compensation version" wide>
+        <form
+          className="form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setSaved(null);
+            setWarnings([]);
+            create.mutate();
+          }}
+        >
+          {err && <Alert tone="danger">{err.message}</Alert>}
+          {err && err.fields.length > 0 && (
+            <ul className="error">
+              {err.fields.map((f) => (
+                <li key={`${f.field}-${f.message}`}>
+                  {f.field}: {f.message}
+                </li>
               ))}
             </ul>
-          </div>
-        )}
-        {saved && <div className="banner notice">{saved}</div>}
-        <Field label="Effective date">
-          <input type="date" value={effectiveDate} onChange={(e) => setEffectiveDate(e.target.value)} />
-        </Field>
+          )}
+          <Field label="Effective date">
+            <input type="date" value={effectiveDate} onChange={(e) => setEffectiveDate(e.target.value)} />
+          </Field>
 
-        {lines.map((l, i) => (
-          <fieldset key={i} className="checks">
-            <legend>Pay line {i + 1}</legend>
-            <Field label="Job role">
-              <select value={l.roleId} onChange={(e) => setLine(i, { roleId: e.target.value })}>
-                <option value="">Default (any role)</option>
-                {(roles.data ?? []).map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Basis">
-              <select value={l.basis} onChange={(e) => setLine(i, { basis: e.target.value as PayLineBasis })}>
-                {BASES.map((b) => (
-                  <option key={b.value} value={b.value}>
-                    {b.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {l.basis === "commission" ? (
-              <>
-                <Field label="Commission (%)">
-                  <input
-                    inputMode="decimal"
-                    value={l.commissionPercent}
-                    onChange={(e) => setLine(i, { commissionPercent: e.target.value })}
-                  />
-                </Field>
-                <Field label="Commission base">
-                  <select value={l.commissionBase} onChange={(e) => setLine(i, { commissionBase: e.target.value as CommissionBase })}>
-                    <option value="booked">Booked sales</option>
-                    <option value="collected">Collected sales</option>
-                  </select>
-                </Field>
-              </>
-            ) : (
-              <Field label={l.basis === "per_unit" ? "Rate ($ per unit)" : "Amount ($)"}>
-                <input inputMode="decimal" value={l.amount} onChange={(e) => setLine(i, { amount: e.target.value })} />
+          {lines.map((l, i) => (
+            <fieldset key={i} className="checks">
+              <legend>Pay line {i + 1}</legend>
+              <Field label="Job role">
+                <select value={l.roleId} onChange={(e) => setLine(i, { roleId: e.target.value })}>
+                  <option value="">Default (any role)</option>
+                  {(roles.data ?? []).map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
               </Field>
-            )}
-            {l.basis === "per_unit" && (
-              <Field label="Unit label">
-                <input placeholder="e.g. piece, mile" value={l.unitLabel} onChange={(e) => setLine(i, { unitLabel: e.target.value })} />
+              <Field label="Basis">
+                <select value={l.basis} onChange={(e) => setLine(i, { basis: e.target.value as PayLineBasis })}>
+                  {BASES.map((b) => (
+                    <option key={b.value} value={b.value}>
+                      {b.label}
+                    </option>
+                  ))}
+                </select>
               </Field>
-            )}
-            <label className="field">
-              <span>
+              {l.basis === "commission" ? (
+                <>
+                  <Field label="Commission (%)">
+                    <input
+                      inputMode="decimal"
+                      value={l.commissionPercent}
+                      onChange={(e) => setLine(i, { commissionPercent: e.target.value })}
+                    />
+                  </Field>
+                  <Field label="Commission base">
+                    <select value={l.commissionBase} onChange={(e) => setLine(i, { commissionBase: e.target.value as CommissionBase })}>
+                      <option value="booked">Booked sales</option>
+                      <option value="collected">Collected sales</option>
+                    </select>
+                  </Field>
+                </>
+              ) : (
+                <Field label={l.basis === "per_unit" ? "Rate ($ per unit)" : "Amount ($)"}>
+                  <input inputMode="decimal" value={l.amount} onChange={(e) => setLine(i, { amount: e.target.value })} />
+                </Field>
+              )}
+              {l.basis === "per_unit" && (
+                <Field label="Unit label">
+                  <input placeholder="e.g. piece, mile" value={l.unitLabel} onChange={(e) => setLine(i, { unitLabel: e.target.value })} />
+                </Field>
+              )}
+              <label className="field check">
                 <input
                   type="checkbox"
                   checked={l.overtimeEligible}
                   onChange={(e) => setLine(i, { overtimeEligible: e.target.checked })}
-                />{" "}
-                Overtime eligible
-              </span>
-            </label>
-            {lines.length > 1 && (
-              <button type="button" className="link" onClick={() => setLines(lines.filter((_, idx) => idx !== i))}>
-                Remove line
-              </button>
-            )}
-          </fieldset>
-        ))}
-        <button type="button" className="link" disabled={lines.length >= 20} onClick={() => setLines([...lines, newLine(defaultBasis)])}>
-          Add pay line
-        </button>
-        <button type="submit" disabled={create.isPending}>
-          Save new version
-        </button>
-      </form>
+                />
+                <span>Overtime eligible</span>
+              </label>
+              {lines.length > 1 && (
+                <button type="button" className="link" onClick={() => setLines(lines.filter((_, idx) => idx !== i))}>
+                  Remove line
+                </button>
+              )}
+            </fieldset>
+          ))}
+          <div>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={Plus}
+              disabled={lines.length >= 20}
+              onClick={() => setLines([...lines, newLine(defaultBasis)])}
+            >
+              Add pay line
+            </Button>
+          </div>
+          <div className="form-actions">
+            <button type="submit" disabled={create.isPending}>
+              Save new version
+            </button>
+            <Button variant="secondary" onClick={close}>Cancel</Button>
+          </div>
+        </form>
+      </Drawer>
     </div>
   );
 }

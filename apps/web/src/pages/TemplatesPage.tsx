@@ -3,7 +3,8 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, patch, post } from "../lib/api";
 import type { NewTemplate, Template, TemplateKind, TemplatePreview, UpdateTemplate } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Alert, Button, Drawer, ErrorBanner, Field, PageHeader, StatusBadge, Table } from "../components/ui";
 
 /** Merge fields a template body may use (crates/core/src/templates.rs MERGE_FIELDS). */
 const MERGE_FIELDS = [
@@ -51,6 +52,7 @@ export function TemplatesPage() {
   const [form, setForm] = useState<Form>(emptyForm);
   const [preview, setPreview] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["templates"] });
@@ -60,12 +62,19 @@ export function TemplatesPage() {
     setForm(formFrom(t));
     setPreview(null);
     setNotice(null);
+    setOpen(true);
   };
   const startNew = () => {
     setEditing(null);
     setForm(emptyForm);
     setPreview(null);
     setNotice(null);
+    setOpen(true);
+  };
+  const close = () => {
+    setOpen(false);
+    save.reset();
+    previewMutation.reset();
   };
 
   const save = useMutation({
@@ -85,6 +94,7 @@ export function TemplatesPage() {
       setNotice(editing ? "Template saved." : `Created "${saved.name}".`);
       setEditing(saved);
       setForm(formFrom(saved));
+      setOpen(false);
       refresh();
     },
   });
@@ -125,37 +135,45 @@ export function TemplatesPage() {
     <>
       <PageHeader
         title="Templates"
+        description="Offer letters and contractor agreements with merge fields."
         action={
-          <div className="row-actions">
-            <button type="button" onClick={() => install.mutate()} disabled={install.isPending}>
+          <>
+            <Button variant="secondary" onClick={() => install.mutate()} disabled={install.isPending}>
               Install starter templates
-            </button>
-            <button type="button" onClick={startNew}>New template</button>
-          </div>
+            </Button>
+            <Button icon={Plus} onClick={startNew}>New template</Button>
+          </>
         }
       />
       <ErrorBanner error={list.error ?? installError} />
-      {notice && <div className="banner notice">{notice}</div>}
+      {notice && <Alert tone="success">{notice}</Alert>}
       <Table
         rows={list.data ?? []}
-        empty="No templates yet. Install the starter templates or create one below."
+        empty="No templates yet. Install the starter templates or create one."
         columns={[
           { header: "Name", cell: (t) => t.name },
           { header: "Kind", cell: (t) => kindLabel(t.kind) },
-          { header: "Status", cell: (t) => (t.active ? "Active" : "Inactive") },
-          { header: "", cell: (t) => <button className="link" onClick={() => startEdit(t)}>Edit</button> },
+          { header: "Status", cell: (t) => <StatusBadge status={t.active ? "active" : "inactive"} /> },
+          {
+            header: "",
+            cell: (t) => (
+              <div className="row-actions">
+                <button className="link" onClick={() => startEdit(t)}>Edit</button>
+              </div>
+            ),
+          },
         ]}
       />
 
+      <Drawer wide open={open} onClose={close} title={editing ? `Edit ${editing.name}` : "New template"}>
       <form
-        className="card form"
+        className="form"
         onSubmit={(e) => {
           e.preventDefault();
           setNotice(null);
           save.mutate();
         }}
       >
-        <h2>{editing ? `Edit ${editing.name}` : "New template"}</h2>
         {err && !err.fields.length && <ErrorBanner error={err} />}
         <div className="row">
           <Field label="Name" error={err?.field("name")}>
@@ -192,13 +210,14 @@ export function TemplatesPage() {
             </button>
           ))}
         </fieldset>
-        <div className="row-actions">
+        <div className="form-actions">
           <button type="submit" disabled={save.isPending}>
             {editing ? "Save changes" : "Create template"}
           </button>
-          <button type="button" onClick={() => previewMutation.mutate()} disabled={previewMutation.isPending}>
+          <Button variant="secondary" onClick={() => previewMutation.mutate()} disabled={previewMutation.isPending}>
             Preview
-          </button>
+          </Button>
+          <Button variant="ghost" onClick={close}>Cancel</Button>
         </div>
         {previewMutation.error && <ErrorBanner error={previewMutation.error} />}
         {preview !== null && (
@@ -206,10 +225,11 @@ export function TemplatesPage() {
             title="Template preview"
             sandbox=""
             srcDoc={preview}
-            style={{ width: "100%", height: 480, border: "1px solid var(--border)", borderRadius: 6, background: "#fff" }}
+            className="frame"
           />
         )}
       </form>
+      </Drawer>
     </>
   );
 }

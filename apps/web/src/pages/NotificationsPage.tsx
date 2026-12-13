@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { get, post } from "../lib/api";
 import type { AppNotification } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { CheckCheck } from "lucide-react";
+import { Button, ErrorBanner, PageHeader, StatusBadge, Table } from "../components/ui";
 
 const formatWhen = (iso: string) => new Date(iso).toLocaleString("en-US");
 
@@ -38,28 +39,30 @@ export function NotificationsPage() {
     <>
       <PageHeader
         title="Notifications"
+        description="Updates and requests that need your attention."
         action={
-          <button onClick={() => readAll.mutate()} disabled={unreadCount === 0 || readAll.isPending}>
+          <Button variant="secondary" icon={CheckCheck} onClick={() => readAll.mutate()} disabled={unreadCount === 0 || readAll.isPending}>
             Mark all read
-          </button>
+          </Button>
         }
       />
       <ErrorBanner error={list.error ?? markRead.error ?? readAll.error} />
       <Table
         rows={rows}
         empty="No notifications yet."
+        rowClassName={(n) => (n.read_at === null ? "unread" : undefined)}
         columns={[
           {
             header: "Title",
             cell: (n) => (
-              <button className={`link${n.read_at === null ? " unread" : ""}`} onClick={() => open(n)}>
+              <button className="link" onClick={() => open(n)}>
                 {n.title}
               </button>
             ),
           },
           { header: "Details", cell: (n) => n.body },
           { header: "Received", cell: (n) => formatWhen(n.created_at) },
-          { header: "Status", cell: (n) => (n.read_at === null ? "Unread" : "Read") },
+          { header: "Status", cell: (n) => (n.read_at === null ? <StatusBadge status="unread" tone="info" label="Unread" /> : <StatusBadge status="read" label="Read" />) },
         ]}
       />
     </>

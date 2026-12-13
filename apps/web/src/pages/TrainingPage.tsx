@@ -17,7 +17,8 @@ import type {
   UpdateTrainingItem,
   Worker,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus, UserPlus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, PageHeader, StatusBadge, Table, Tabs } from "../components/ui";
 import { errorText, useCurrentUser } from "../components/TimeOffPanel";
 import { workerName } from "./WorkersPage";
 
@@ -61,6 +62,9 @@ export function TrainingPage() {
   const [assignWorker, setAssignWorker] = useState("");
   const [assignItem, setAssignItem] = useState("");
   const [assignDue, setAssignDue] = useState("");
+  const [tab, setTab] = useState<"items" | "assignments" | "expiring">("items");
+  const [itemOpen, setItemOpen] = useState(false);
+  const [assignOpen, setAssignOpen] = useState(false);
 
   const nameOf = (id: string) => items.data?.find((i) => i.id === id)?.name ?? id;
   const roleName = (id: string) => roles.data?.find((r) => r.id === id)?.name ?? id;
@@ -72,6 +76,23 @@ export function TrainingPage() {
   const resetItem = () => {
     setEditingId(null);
     setItem(emptyItem);
+    setItemOpen(false);
+  };
+  const cancelItem = () => {
+    resetItem();
+    saveItem.reset();
+  };
+  const startNew = () => {
+    setEditingId(null);
+    setItem(emptyItem);
+    setItemOpen(true);
+  };
+  const closeAssign = () => {
+    setAssignOpen(false);
+    setAssignWorker("");
+    setAssignItem("");
+    setAssignDue("");
+    assign.reset();
   };
 
   const saveItem = useMutation({
@@ -111,6 +132,7 @@ export function TrainingPage() {
       setAssignWorker("");
       setAssignItem("");
       setAssignDue("");
+      setAssignOpen(false);
       qc.invalidateQueries({ queryKey: ["training-assignments"] });
     },
   });
@@ -125,53 +147,110 @@ export function TrainingPage() {
       roleIds: i.required_for_role_ids,
       active: i.active,
     });
+    setItemOpen(true);
   };
 
   const days = item.validDays.trim() === "" ? null : Number(item.validDays);
   const daysValid = days === null || (Number.isInteger(days) && days >= 1 && days <= 36500);
   const itemValid = item.name.trim() !== "" && daysValid;
-  const failure = saveItem.error ?? assign.error ?? items.error ?? assignments.error ?? expiring.error;
+  const failure = items.error ?? assignments.error ?? expiring.error;
 
   return (
     <>
-      <PageHeader title="Training" />
+      <PageHeader
+        title="Training"
+        description="Courses and certifications, who must take them, and what expires soon."
+        action={
+          canManage && (
+            <>
+              <Button variant="secondary" icon={UserPlus} onClick={() => setAssignOpen(true)}>Assign training</Button>
+              <Button icon={Plus} onClick={startNew}>Add item</Button>
+            </>
+          )
+        }
+      />
       <ErrorBanner error={failure ? errorText(failure) : null} />
 
-      <h2>Training items</h2>
-      <Table
-        rows={items.data ?? []}
-        empty="No training items yet."
-        columns={[
-          { header: "Name", cell: (i: TrainingItem) => i.name },
-          { header: "Kind", cell: (i: TrainingItem) => KIND_LABELS[i.kind] },
-          { header: "Recurrence", cell: (i: TrainingItem) => (i.valid_for_days === null ? "Never expires" : `Every ${i.valid_for_days} days`) },
-          {
-            header: "Required for",
-            cell: (i: TrainingItem) => (i.required_for_role_ids.length === 0 ? "No roles" : i.required_for_role_ids.map(roleName).join(", ")),
-          },
-          { header: "Active", cell: (i: TrainingItem) => (i.active ? "Yes" : "No") },
-          ...(canManage
-            ? [{ header: "", cell: (i: TrainingItem) => <button className="link" onClick={() => startEdit(i)}>Edit</button> }]
-            : []),
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "items", label: "Catalogue", count: items.data?.length },
+          { key: "assignments", label: "Open assignments", count: assignments.data?.length },
+          { key: "expiring", label: `Expiring in ${EXPIRING_WINDOW_DAYS} days`, count: expiring.data?.length },
         ]}
       />
 
+      {tab === "items" && (
+        <Table
+          rows={items.data ?? []}
+          empty="No training items yet."
+          columns={[
+            { header: "Name", cell: (i: TrainingItem) => i.name },
+            { header: "Kind", cell: (i: TrainingItem) => KIND_LABELS[i.kind] },
+            { header: "Recurrence", cell: (i: TrainingItem) => (i.valid_for_days === null ? "Never expires" : `Every ${i.valid_for_days} days`) },
+            {
+              header: "Required for",
+              cell: (i: TrainingItem) =>
+                i.required_for_role_ids.length === 0 ? <span className="subtle">No roles</span> : i.required_for_role_ids.map(roleName).join(", "),
+            },
+            { header: "Status", cell: (i: TrainingItem) => <StatusBadge status={i.active ? "active" : "inactive"} /> },
+            ...(canManage
+              ? [
+                  {
+                    header: "",
+                    cell: (i: TrainingItem) => (
+                      <div className="row-actions">
+                        <button className="link" onClick={() => startEdit(i)}>Edit</button>
+                      </div>
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
+
+      {tab === "assignments" && (
+        <Table
+          rows={assignments.data ?? []}
+          empty="No open assignments."
+          columns={[
+            { header: "Worker", cell: (a: TrainingAssignment) => <Link to={`/workers/${a.worker_id}`}>{workerOf(a.worker_id)}</Link> },
+            { header: "Item", cell: (a: TrainingAssignment) => nameOf(a.item_id) },
+            { header: "Due", cell: (a: TrainingAssignment) => a.due_on },
+          ]}
+        />
+      )}
+
+      {tab === "expiring" && (
+        <Table
+          rows={expiring.data ?? []}
+          empty="Nothing expires in the next 30 days."
+          columns={[
+            { header: "Worker", cell: (r: TrainingRecord) => <Link to={`/workers/${r.worker_id}`}>{workerOf(r.worker_id)}</Link> },
+            { header: "Item", cell: (r: TrainingRecord) => nameOf(r.item_id) },
+            { header: "Expires", cell: (r: TrainingRecord) => r.expires_on ?? "—" },
+          ]}
+        />
+      )}
+
       {canManage && (
-        <form className="form card" onSubmit={(e) => { e.preventDefault(); if (itemValid) saveItem.mutate(); }}>
-          <h2>{editingId ? "Edit item" : "New item"}</h2>
-          <div className="row">
-            <Field label="Name">
-              <input value={item.name} onChange={(e) => setItem({ ...item, name: e.target.value })} />
-            </Field>
-            <Field label="Kind">
-              <select value={item.kind} onChange={(e) => setItem({ ...item, kind: e.target.value as TrainingItemKind })}>
-                <option value="training">Training</option>
-                <option value="certification">Certification</option>
-              </select>
-            </Field>
-          </div>
-          <div className="row">
-            <Field label="Valid for (days, blank for never)" error={daysValid ? undefined : "Must be between 1 and 36500 days."}>
+        <Drawer open={itemOpen} onClose={cancelItem} title={editingId ? "Edit item" : "Add training item"}>
+          <form className="form" onSubmit={(e) => { e.preventDefault(); if (itemValid) saveItem.mutate(); }}>
+            <ErrorBanner error={saveItem.error ? errorText(saveItem.error) : null} />
+            <div className="row">
+              <Field label="Name">
+                <input value={item.name} onChange={(e) => setItem({ ...item, name: e.target.value })} />
+              </Field>
+              <Field label="Kind">
+                <select value={item.kind} onChange={(e) => setItem({ ...item, kind: e.target.value as TrainingItemKind })}>
+                  <option value="training">Training</option>
+                  <option value="certification">Certification</option>
+                </select>
+              </Field>
+            </div>
+            <Field label="Valid for (days)" hint="Leave blank if it never expires." error={daysValid ? undefined : "Must be between 1 and 36500 days."}>
               <input type="number" min={1} max={36500} value={item.validDays} onChange={(e) => setItem({ ...item, validDays: e.target.value })} />
             </Field>
             {editingId && (
@@ -180,56 +259,46 @@ export function TrainingPage() {
                 <span>Active</span>
               </label>
             )}
-          </div>
-          <Field label="Description">
-            <textarea rows={2} value={item.description} onChange={(e) => setItem({ ...item, description: e.target.value })} />
-          </Field>
-          <fieldset className="checks">
-            <legend>Required for job roles</legend>
-            {(roles.data ?? []).map((r) => (
-              <label key={r.id} className="field check">
-                <input
-                  type="checkbox"
-                  checked={item.roleIds.includes(r.id)}
-                  onChange={(e) =>
-                    setItem({
-                      ...item,
-                      roleIds: e.target.checked ? [...item.roleIds, r.id] : item.roleIds.filter((x) => x !== r.id),
-                    })
-                  }
-                />
-                <span>{r.name}{r.active ? "" : " (inactive)"}</span>
-              </label>
-            ))}
-          </fieldset>
-          <div className="row-actions">
-            <button type="submit" disabled={saveItem.isPending || !itemValid}>{editingId ? "Save item" : "Create item"}</button>
-            {editingId && <button type="button" className="link" onClick={resetItem}>Cancel edit</button>}
-          </div>
-        </form>
+            <Field label="Description">
+              <textarea rows={2} value={item.description} onChange={(e) => setItem({ ...item, description: e.target.value })} />
+            </Field>
+            <fieldset className="checks">
+              <legend>Required for job roles</legend>
+              {(roles.data ?? []).map((r) => (
+                <label key={r.id} className="field check">
+                  <input
+                    type="checkbox"
+                    checked={item.roleIds.includes(r.id)}
+                    onChange={(e) =>
+                      setItem({
+                        ...item,
+                        roleIds: e.target.checked ? [...item.roleIds, r.id] : item.roleIds.filter((x) => x !== r.id),
+                      })
+                    }
+                  />
+                  <span>{r.name}{r.active ? "" : " (inactive)"}</span>
+                </label>
+              ))}
+            </fieldset>
+            <div className="form-actions">
+              <button type="submit" disabled={saveItem.isPending || !itemValid}>{editingId ? "Save item" : "Create item"}</button>
+              <Button variant="secondary" onClick={cancelItem}>Cancel</Button>
+            </div>
+          </form>
+        </Drawer>
       )}
 
-      <h2 style={{ marginTop: 32 }}>Open assignments</h2>
-      <Table
-        rows={assignments.data ?? []}
-        empty="No open assignments."
-        columns={[
-          { header: "Worker", cell: (a: TrainingAssignment) => <Link to={`/workers/${a.worker_id}`}>{workerOf(a.worker_id)}</Link> },
-          { header: "Item", cell: (a: TrainingAssignment) => nameOf(a.item_id) },
-          { header: "Due", cell: (a: TrainingAssignment) => a.due_on },
-        ]}
-      />
       {canManage && (
-        <form
-          className="form card"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (assignWorker === "" || assignItem === "" || assignDue === "") return;
-            assign.mutate({ worker_id: assignWorker, item_id: assignItem, due_on: assignDue });
-          }}
-        >
-          <h2>Assign training</h2>
-          <div className="row">
+        <Drawer open={assignOpen} onClose={closeAssign} title="Assign training">
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (assignWorker === "" || assignItem === "" || assignDue === "") return;
+              assign.mutate({ worker_id: assignWorker, item_id: assignItem, due_on: assignDue });
+            }}
+          >
+            <ErrorBanner error={assign.error ? errorText(assign.error) : null} />
             <Field label="Worker">
               <select value={assignWorker} onChange={(e) => setAssignWorker(e.target.value)}>
                 <option value="">Choose a worker</option>
@@ -245,21 +314,13 @@ export function TrainingPage() {
             <Field label="Due on">
               <input type="date" value={assignDue} onChange={(e) => setAssignDue(e.target.value)} />
             </Field>
-          </div>
-          <button type="submit" disabled={assign.isPending || assignWorker === "" || assignItem === "" || assignDue === ""}>Assign</button>
-        </form>
+            <div className="form-actions">
+              <button type="submit" disabled={assign.isPending || assignWorker === "" || assignItem === "" || assignDue === ""}>Assign</button>
+              <Button variant="secondary" onClick={closeAssign}>Cancel</Button>
+            </div>
+          </form>
+        </Drawer>
       )}
-
-      <h2 style={{ marginTop: 32 }}>Expiring within {EXPIRING_WINDOW_DAYS} days</h2>
-      <Table
-        rows={expiring.data ?? []}
-        empty="Nothing expires in the next 30 days."
-        columns={[
-          { header: "Worker", cell: (r: TrainingRecord) => <Link to={`/workers/${r.worker_id}`}>{workerOf(r.worker_id)}</Link> },
-          { header: "Item", cell: (r: TrainingRecord) => nameOf(r.item_id) },
-          { header: "Expires", cell: (r: TrainingRecord) => r.expires_on ?? "—" },
-        ]}
-      />
     </>
   );
 }

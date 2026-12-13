@@ -17,7 +17,18 @@ import type {
   Worker,
   WorkerDocument,
 } from "../lib/types";
-import { ErrorBanner, Field, PageHeader } from "../components/ui";
+import { ClipboardCheck, FileUp, PenLine } from "lucide-react";
+import {
+  Alert,
+  Badge,
+  Button,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  PageHeader,
+  StatusBadge,
+  humanize,
+} from "../components/ui";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -28,7 +39,10 @@ type CompleteAsync = (id: Uuid, body: OnboardingCompleteInput) => Promise<unknow
 
 export function MyOnboardingPage() {
   const qc = useQueryClient();
-  const checklist = useQuery({ queryKey: ["my-onboarding"], queryFn: () => get<OnboardingChecklist>("/me/onboarding") });
+  const checklist = useQuery({
+    queryKey: ["my-onboarding"],
+    queryFn: () => get<OnboardingChecklist>("/me/onboarding"),
+  });
   const worker = useQuery({ queryKey: ["me-worker"], queryFn: () => get<Worker>("/me/worker") });
   const forms = useQuery({ queryKey: ["forms"], queryFn: () => get<FormDef[]>("/forms") });
 
@@ -46,14 +60,13 @@ export function MyOnboardingPage() {
 
   return (
     <div className="worker-portal">
-      <PageHeader title="My onboarding" />
+      <PageHeader
+        title="My onboarding"
+        back={{ to: "/me", label: "My home" }}
+        description={data ? `Start date ${formatDay(data.start_date)}. ${closed} of ${tasks.length} done.` : undefined}
+      />
       {!noChecklist && <ErrorBanner error={checklist.error} />}
-      {noChecklist && <p className="muted">You have no onboarding tasks yet.</p>}
-      {data && (
-        <p className="muted">
-          Start date {formatDay(data.start_date)}. {closed} of {tasks.length} done.
-        </p>
-      )}
+      {noChecklist && <EmptyState icon={ClipboardCheck} title="You have no onboarding tasks yet." />}
 
       {tasks.map((task) => (
         <TaskCard
@@ -99,7 +112,10 @@ function TaskCard({
 
   let action: ReactNode = null;
   if (!isOpen) {
-    action = <p className="muted">{task.status === "done" ? `Done${task.completed_at ? ` on ${formatDay(task.completed_at.slice(0, 10))}` : ""}` : "Waived"}</p>;
+    action =
+      task.status === "done" && task.completed_at ? (
+        <p className="muted">Done on {formatDay(task.completed_at.slice(0, 10))}</p>
+      ) : null;
   } else if (!isMine) {
     action = <p className="muted">Your employer completes this step.</p>;
   } else if (task.kind === "acknowledgement") {
@@ -111,9 +127,9 @@ function TaskCard({
   } else if (task.kind === "form" && task.form_key) {
     action = (
       <>
-        <button type="button" onClick={() => setExpanded((x) => !x)}>
+        <Button variant={expanded ? "secondary" : "primary"} icon={PenLine} onClick={() => setExpanded((x) => !x)}>
           {expanded ? "Close form" : "Fill in form"}
-        </button>
+        </Button>
         {expanded && (
           <>
             <ErrorBanner error={formsError} />
@@ -133,17 +149,11 @@ function TaskCard({
   } else if (task.kind === "upload") {
     action = (
       <>
-        <button type="button" onClick={() => setExpanded((x) => !x)}>
+        <Button variant={expanded ? "secondary" : "primary"} icon={FileUp} onClick={() => setExpanded((x) => !x)}>
           {expanded ? "Close upload" : "Upload document"}
-        </button>
+        </Button>
         {expanded && (
-          <UploadPanel
-            task={task}
-            workerId={workerId}
-            completeAsync={completeAsync}
-            busy={busy}
-            error={error}
-          />
+          <UploadPanel task={task} workerId={workerId} completeAsync={completeAsync} busy={busy} error={error} />
         )}
       </>
     );
@@ -162,11 +172,15 @@ function TaskCard({
     <section className="card portal-task">
       <div className="portal-task-head">
         <h2>{task.title}</h2>
-        <span className="muted">{isOpen ? (task.required ? "Required" : "Optional") : ""}</span>
+        {isOpen ? (
+          <Badge tone={task.required ? "warning" : "neutral"}>{task.required ? "Required" : "Optional"}</Badge>
+        ) : (
+          <StatusBadge status={task.status} label={task.status === "done" ? "Done" : "Waived"} />
+        )}
       </div>
       {task.due_date && isOpen && <p className="muted">Due {formatDay(task.due_date)}</p>}
       {task.note && !isOpen && <p className="muted">{task.note}</p>}
-      <div className="portal-panel">{action}</div>
+      {action && <div className="portal-panel">{action}</div>}
     </section>
   );
 }
@@ -205,9 +219,13 @@ function FormPanel({
       <h3>{form.title}</h3>
       <ErrorBanner error={error instanceof ApiError && error.fields.length > 0 ? null : error} />
       {form.fields.map((field) => (
-        <Field key={field.key} label={field.required ? field.label : `${field.label} (optional)`} error={fieldError(field.key)}>
+        <Field
+          key={field.key}
+          label={field.required ? field.label : `${field.label} (optional)`}
+          error={fieldError(field.key)}
+          hint={field.help || undefined}
+        >
           {renderInput(field, values[field.key], (v) => set(field.key, v))}
-          {field.help && <small className="muted">{field.help}</small>}
         </Field>
       ))}
       {form.attestation !== null && (
@@ -217,7 +235,7 @@ function FormPanel({
         </label>
       )}
       {fieldError("attest") && <small className="error">{fieldError("attest")}</small>}
-      <div className="row actions">
+      <div className="form-actions">
         <button type="submit" disabled={busy || (form.attestation !== null && !attest)}>
           {busy ? "Submitting…" : "Submit form"}
         </button>
@@ -232,16 +250,14 @@ function renderInput(field: FormField, value: FormValue | undefined, onChange: (
   const required = field.required;
   switch (field.kind.type) {
     case "bool":
-      return (
-        <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
-      );
+      return <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />;
     case "choice":
       return (
         <select value={text} required={required} onChange={(e) => onChange(e.target.value)}>
           <option value="">Choose…</option>
           {field.kind.options.map((o) => (
             <option key={o} value={o}>
-              {o.replace(/_/g, " ")}
+              {humanize(o)}
             </option>
           ))}
         </select>
@@ -374,7 +390,7 @@ function UploadPanel({
   return (
     <form className="form" onSubmit={submit}>
       <ErrorBanner error={localError ?? upload.error ?? error} />
-      <Field label="File (PDF, PNG, JPG or HEIC, up to 10 MB)">
+      <Field label="File" hint="PDF, PNG, JPG or HEIC, up to 10 MB">
         <input
           type="file"
           accept=".pdf,.png,.jpg,.jpeg,.heic,application/pdf,image/png,image/jpeg,image/heic"
@@ -382,7 +398,7 @@ function UploadPanel({
           required
         />
       </Field>
-      <div className="row actions">
+      <div className="form-actions">
         <button type="submit" disabled={working || file === null}>
           {working ? "Uploading…" : "Upload and submit"}
         </button>
@@ -418,10 +434,14 @@ function TaxIdCard({ worker }: { worker: Worker }) {
 
   return (
     <section className="card portal-task">
-      <h2>Tax ID</h2>
-      <p className="muted">
-        {worker.tin_last4 ? `On file, ends in ${worker.tin_last4}. Enter a new number to replace it.` : "Not on file yet."}
-      </p>
+      <div className="portal-task-head">
+        <h2>Tax ID</h2>
+        <StatusBadge
+          status={worker.tin_last4 ? "ok" : "missing"}
+          label={worker.tin_last4 ? "On file" : "Not on file"}
+        />
+      </div>
+      {worker.tin_last4 && <p className="muted">Ends in {worker.tin_last4}. Enter a new number to replace it.</p>}
       <form className="form" onSubmit={submit}>
         <ErrorBanner error={save.error instanceof ApiError && save.error.fields.length > 0 ? null : save.error} />
         <Field label="Tax ID number" error={tinError}>
@@ -440,12 +460,12 @@ function TaxIdCard({ worker }: { worker: Worker }) {
             <option value="ein">Employer ID number</option>
           </select>
         </Field>
-        <div className="row actions">
+        <div className="form-actions">
           <button type="submit" disabled={save.isPending || tin.trim() === ""}>
             {save.isPending ? "Saving…" : "Save Tax ID"}
           </button>
         </div>
-        {saved && <div className="banner ok">{saved}</div>}
+        {saved && <Alert tone="success">{saved}</Alert>}
       </form>
     </section>
   );

@@ -5,7 +5,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, post } from "../lib/api";
 import type { ContractorPayment, ContractorPaymentMethod, ContractorPaymentNew, LegalEmployer, WorkLog, Worker } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, FilterBar, PageHeader, StatusBadge, Table } from "../components/ui";
 import { can, fmtDay, fmtHours, fmtMoney, isoDay, useMe } from "./TimeEntriesPage";
 import { workerName } from "./WorkersPage";
 import { dollarsToCents, labelOf } from "./PayRunsPage";
@@ -45,6 +46,7 @@ export function ContractorPaymentsPage() {
   const [to, setTo] = useState("");
   const [form, setForm] = useState<PaymentForm>(emptyForm);
   const [formError, setFormError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const [voidId, setVoidId] = useState<string | null>(null);
   const [voidReason, setVoidReason] = useState("");
   const [voidError, setVoidError] = useState<string | null>(null);
@@ -80,6 +82,7 @@ export function ContractorPaymentsPage() {
     onSuccess: () => {
       setForm(emptyForm());
       setFormError(null);
+      setOpen(false);
       qc.invalidateQueries({ queryKey: ["contractor-payments"] });
       qc.invalidateQueries({ queryKey: ["work-logs"] });
     },
@@ -116,6 +119,13 @@ export function ContractorPaymentsPage() {
     record.mutate(body);
   };
 
+  const closeDrawer = () => {
+    setOpen(false);
+    setForm(emptyForm());
+    setFormError(null);
+    record.reset();
+  };
+
   const toggleLog = (id: string) =>
     setForm((f) => ({
       ...f,
@@ -127,27 +137,30 @@ export function ContractorPaymentsPage() {
 
   return (
     <>
-      <PageHeader title="Contractor payments" />
+      <PageHeader
+        title="Contractor payments"
+        description="Payments to contractors against approved work logs. Card payments go on 1099-K, not 1099-NEC."
+        action={canManage ? <Button icon={Plus} onClick={() => setOpen(true)}>Record payment</Button> : undefined}
+      />
       <ErrorBanner error={payments.error ?? workers.error ?? voidPayment.error} />
 
       {canRead && (
-        <div className="row">
-          <label className="field">
-            <span>Contractor</span>
+        <FilterBar>
+          <Field label="Contractor">
             <select value={workerFilter} onChange={(e) => setWorkerFilter(e.target.value)}>
               <option value="">All contractors</option>
               {contractors.map((w) => (
                 <option key={w.id} value={w.id}>{workerName(w)}</option>
               ))}
             </select>
-          </label>
+          </Field>
           <Field label="Paid from">
             <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
           </Field>
           <Field label="Paid to">
             <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </Field>
-        </div>
+        </FilterBar>
       )}
 
       {payments.isLoading ? (
@@ -160,24 +173,35 @@ export function ContractorPaymentsPage() {
             { header: "Paid on", cell: (p) => fmtDay(p.paid_on) },
             { header: "Contractor", cell: (p) => nameOf(p.worker_id) },
             { header: "Employer", cell: (p) => employerName(p.legal_employer_id) },
-            { header: "Amount", cell: (p) => fmtMoney(p.amount) },
+            { header: "Amount", align: "right", cell: (p) => fmtMoney(p.amount) },
             { header: "Method", cell: (p) => labelOf(p.method) },
             { header: "Reference", cell: (p) => p.reference ?? "—" },
-            { header: "Work logs", cell: (p) => p.work_log_ids.length },
+            { header: "Work logs", align: "right", cell: (p) => p.work_log_ids.length },
             { header: "1099-NEC", cell: (p) => (p.reportable_1099 ? "Reportable" : "Not reportable") },
             {
               header: "Status",
-              cell: (p) => (p.voided ? `Voided: ${p.void_reason ?? ""}` : "Active"),
+              cell: (p) =>
+                p.voided ? (
+                  <>
+                    <StatusBadge status="voided" />
+                    {p.void_reason && <small className="subtle"> {p.void_reason}</small>}
+                  </>
+                ) : (
+                  <StatusBadge status="active" />
+                ),
             },
             {
               header: "",
+              key: "actions",
               cell: (p) => {
                 if (!canManage || p.voided) return null;
                 if (voidId !== p.id) {
                   return (
-                    <button className="link" onClick={() => { setVoidId(p.id); setVoidReason(""); setVoidError(null); }}>
-                      Void
-                    </button>
+                    <div className="row-actions">
+                      <button className="link danger" onClick={() => { setVoidId(p.id); setVoidReason(""); setVoidError(null); }}>
+                        Void
+                      </button>
+                    </div>
                   );
                 }
                 return (
@@ -198,7 +222,7 @@ export function ContractorPaymentsPage() {
                       value={voidReason}
                       onChange={(e) => setVoidReason(e.target.value)}
                     />
-                    <button type="submit" disabled={voidPayment.isPending}>Confirm void</button>
+                    <Button type="submit" variant="danger" size="sm" disabled={voidPayment.isPending}>Confirm void</Button>
                     <button type="button" className="link" onClick={() => setVoidId(null)}>Cancel</button>
                     {voidError && <small className="error">{voidError}</small>}
                     {voidErr?.field("reason") && <small className="error">{voidErr.field("reason")}</small>}
@@ -211,14 +235,14 @@ export function ContractorPaymentsPage() {
       )}
 
       {canManage && (
+        <Drawer open={open} onClose={closeDrawer} title="Record payment">
         <form
-          className="card form"
+          className="form"
           onSubmit={(e) => {
             e.preventDefault();
             submit();
           }}
         >
-          <h2>Record payment</h2>
           {(formError || (recordErr && !recordErr.fields.length)) && <ErrorBanner error={formError ?? recordErr} />}
           <div className="row">
             <Field label="Contractor" error={recordErr?.field("worker_id")}>
@@ -257,7 +281,7 @@ export function ContractorPaymentsPage() {
             </Field>
           </div>
           <div className="row">
-            <Field label="Reference (check or transfer number)" error={recordErr?.field("reference")}>
+            <Field label="Reference" hint="Check or transfer number." error={recordErr?.field("reference")}>
               <input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
             </Field>
             <Field label="Memo" error={recordErr?.field("memo")}>
@@ -265,10 +289,10 @@ export function ContractorPaymentsPage() {
             </Field>
           </div>
 
-          <fieldset>
+          <fieldset className="checks">
             <legend>Approved work logs this payment covers</legend>
-            {form.workerId === "" && <p className="muted">Choose a contractor to see their approved work logs.</p>}
-            {form.workerId !== "" && approvedLogs.data?.length === 0 && <p className="muted">No approved work logs are waiting for payment.</p>}
+            {form.workerId === "" && <p className="muted small">Choose a contractor to see their approved work logs.</p>}
+            {form.workerId !== "" && approvedLogs.data?.length === 0 && <p className="muted small">No approved work logs are waiting for payment.</p>}
             {(approvedLogs.data ?? []).map((log) => (
               <label key={log.id} className="field check">
                 <input type="checkbox" checked={form.workLogIds.includes(log.id)} onChange={() => toggleLog(log.id)} />
@@ -281,10 +305,14 @@ export function ContractorPaymentsPage() {
             {recordErr?.field("work_log_ids") && <small className="error">{recordErr.field("work_log_ids")}</small>}
           </fieldset>
 
-          <button type="submit" disabled={record.isPending || form.workerId === "" || form.legalEmployerId === ""}>
-            Record payment
-          </button>
+          <div className="form-actions">
+            <button type="submit" disabled={record.isPending || form.workerId === "" || form.legalEmployerId === ""}>
+              Record payment
+            </button>
+            <Button variant="secondary" onClick={closeDrawer}>Cancel</Button>
+          </div>
         </form>
+        </Drawer>
       )}
     </>
   );

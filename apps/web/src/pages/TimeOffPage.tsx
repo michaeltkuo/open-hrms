@@ -12,7 +12,8 @@ import type {
   TypeBalance,
   WorkLocation,
 } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { ChevronLeft, ChevronRight, Settings } from "lucide-react";
+import { Alert, Button, ErrorBanner, Field, FilterBar, PageHeader, StatusBadge, Table, Tabs } from "../components/ui";
 import {
   canApproveTimeOff,
   canConfigureTimeOff,
@@ -57,18 +58,30 @@ export function TimeOffPage() {
     <>
       <PageHeader
         title="Time off"
-        action={canConfigureTimeOff(me.data) ? <Link to="/time-off/settings">Time off settings</Link> : undefined}
+        description="Review requests and see who is out."
+        action={
+          canConfigureTimeOff(me.data) ? (
+            <Link className="button" to="/time-off/settings">
+              <Settings size={16} aria-hidden /> Time off settings
+            </Link>
+          ) : undefined
+        }
       />
       <ErrorBanner error={me.error} />
       {me.data && !canApprove && (
-        <p className="muted">Your role cannot review time off requests. Ask an owner, HR admin or manager.</p>
+        <Alert tone="warning">Your role cannot review time off requests. Ask an owner, HR admin or manager.</Alert>
       )}
       {canApprove && (
         <>
-          <div className="tabs">
-            <button className="link" aria-pressed={tab === "requests"} onClick={() => setTab("requests")}>Requests</button>{" "}
-            <button className="link" aria-pressed={tab === "calendar"} onClick={() => setTab("calendar")}>Calendar</button>
-          </div>
+          <Tabs<"requests" | "calendar">
+            label="Time off sections"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { key: "requests", label: "Requests" },
+              { key: "calendar", label: "Calendar" },
+            ]}
+          />
           {tab === "requests" ? <RequestsTab isOwner={isOwner(me.data)} /> : <CalendarTab />}
         </>
       )}
@@ -133,29 +146,21 @@ function RequestsTab({ isOwner: owner }: { isOwner: boolean }) {
 
   return (
     <>
-      <div className="row">
-        <label className="field">
-          <span>Status</span>
+      <FilterBar>
+        <Field label="Status">
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             {STATUS_FILTERS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
-        </label>
-      </div>
-      {owner && (
-        <label className="field">
-          <span>
-            <input
-              type="checkbox"
-              checked={allowNegative}
-              onChange={(e) => setAllowNegative(e.target.checked)}
-              style={{ width: "auto", marginRight: 6 }}
-            />
-            Owner override: approve even when the balance is short
-          </span>
-        </label>
-      )}
+        </Field>
+        {owner && (
+          <label className="field check grow">
+            <input type="checkbox" checked={allowNegative} onChange={(e) => setAllowNegative(e.target.checked)} />
+            <span>Owner override: approve even when the balance is short</span>
+          </label>
+        )}
+      </FilterBar>
       <ErrorBanner error={requests.error ?? decide.error ?? workers.error} />
-      {decide.isError && <p className="muted">{errorText(decide.error)}</p>}
+      {decide.isError && <p className="muted small">{errorText(decide.error)}</p>}
       <Table
         rows={rows}
         empty="No time off requests match this filter."
@@ -163,9 +168,10 @@ function RequestsTab({ isOwner: owner }: { isOwner: boolean }) {
           { header: "Worker", cell: (r: TimeOffRequest) => <Link to={`/workers/${r.worker_id}`}>{nameOf(r.worker_id)}</Link> },
           { header: "Type", cell: (r: TimeOffRequest) => typeName(r.type_id) },
           { header: "Dates", cell: (r: TimeOffRequest) => (r.start_date === r.end_date ? r.start_date : `${r.start_date} to ${r.end_date}`) },
-          { header: "Hours", cell: (r: TimeOffRequest) => hours(r.total_minutes) },
+          { header: "Hours", align: "right", cell: (r: TimeOffRequest) => hours(r.total_minutes) },
           {
             header: "Balance after",
+            align: "right",
             cell: (r: TimeOffRequest) => {
               if (r.status !== "pending") return "—";
               const b = balanceFor(r.worker_id, r.type_id);
@@ -176,7 +182,7 @@ function RequestsTab({ isOwner: owner }: { isOwner: boolean }) {
             header: "Status",
             cell: (r: TimeOffRequest) => (
               <>
-                {r.status}
+                <StatusBadge status={r.status} />
                 {r.decision_note && <small className="muted"><br />{r.decision_note}</small>}
               </>
             ),
@@ -185,10 +191,10 @@ function RequestsTab({ isOwner: owner }: { isOwner: boolean }) {
             header: "",
             cell: (r: TimeOffRequest) =>
               r.status === "pending" ? (
-                <>
-                  <button className="link" disabled={decide.isPending} onClick={() => approve(r)}>Approve</button>{" "}
-                  <button className="link" disabled={decide.isPending} onClick={() => deny(r)}>Deny</button>
-                </>
+                <div className="row-actions">
+                  <button className="link" disabled={decide.isPending} onClick={() => approve(r)}>Approve</button>
+                  <button className="link danger" disabled={decide.isPending} onClick={() => deny(r)}>Deny</button>
+                </div>
               ) : null,
           },
         ]}
@@ -253,17 +259,16 @@ function CalendarTab() {
 
   return (
     <>
-      <div className="row calendar-toolbar">
-        <button className="link" onClick={() => shiftMonth(-1)}>Previous</button>
+      <div className="toolbar calendar-toolbar">
+        <Button variant="secondary" size="sm" icon={ChevronLeft} aria-label="Previous month" onClick={() => shiftMonth(-1)} />
         <strong>{monthLabel}</strong>
-        <button className="link" onClick={() => shiftMonth(1)}>Next</button>
-        <label className="field">
-          <span>Work location</span>
+        <Button variant="secondary" size="sm" icon={ChevronRight} aria-label="Next month" onClick={() => shiftMonth(1)} />
+        <Field label="Work location">
           <select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
             <option value="">All locations</option>
             {locations.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </select>
-        </label>
+        </Field>
       </div>
       <ErrorBanner error={calendar.error ?? holidays.error} />
       <div className="calendar">
@@ -285,7 +290,7 @@ function CalendarTab() {
           );
         })}
       </div>
-      <p className="muted">Pending requests are dimmed. Shaded days are holidays.</p>
+      <p className="subtle small mt-2">Dashed entries are pending. Shaded days are holidays.</p>
     </>
   );
 }

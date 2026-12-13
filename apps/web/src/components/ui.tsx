@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Info, Inbox, Search, X, XCircle, type LucideIcon } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Hourglass, Info, Inbox, Search, X, XCircle, type LucideIcon } from "lucide-react";
 import { ApiError } from "../lib/api";
 
 /* ───────── Page structure ───────── */
@@ -39,6 +39,21 @@ export function PageHeader({
       </div>
       {action && <div className="page-header-actions">{action}</div>}
     </header>
+  );
+}
+
+/** Frame for pages shown without signing in (login, invite, reset, public offer). */
+export function PublicPage({ children, narrow }: { children: ReactNode; narrow?: boolean }) {
+  return (
+    <main className={`public-page${narrow ? " narrow" : ""}`}>
+      <div className="public-brand">
+        <span className="brand-mark">
+          <Hourglass size={16} aria-hidden />
+        </span>
+        Open HRMS
+      </div>
+      <div className="card public-card">{children}</div>
+    </main>
   );
 }
 
@@ -196,7 +211,7 @@ const WARNING = new Set([
 ]);
 const DANGER = new Set([
   "terminated", "rejected", "denied", "declined", "overdue", "expired", "failed", "error", "unsuccessful", "void",
-  "voided", "locked", "missed_punch", "overlap", "final_warning",
+  "voided", "missed_punch", "overlap", "final_warning",
 ]);
 const INFO = new Set(["open", "onboarding", "offered", "sent", "issued", "in_progress", "assigned", "candidate", "scheduled", "created"]);
 

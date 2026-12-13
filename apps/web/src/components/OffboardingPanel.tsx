@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, get, post } from "../lib/api";
 import type { AccessRole, NewOffboarding, OffboardingDetail, OffboardingStatus, OffboardingTask, Separation } from "../lib/types";
-import { ErrorBanner, Field, Table } from "./ui";
+import { Plus } from "lucide-react";
+import { Button, DescriptionList, Drawer, EmptyState, ErrorBanner, Field, Section, StatusBadge, Table } from "./ui";
 import { errorText, useCurrentUser } from "./TimeOffPanel";
 
 const MANAGE_ROLES: AccessRole[] = ["owner", "hr_admin"];
@@ -32,19 +33,23 @@ const ASSIGNEE_LABELS: Record<string, string> = {
 
 const isForbidden = (e: unknown) => e instanceof ApiError && e.status === 403;
 
+/** The offboarding cases query. The worker page reuses it to hide the Offboarding tab on 403. */
+export const offboardingCasesQuery = (workerId: string) => ({
+  queryKey: ["offboarding", workerId],
+  queryFn: () => get<OffboardingDetail[]>(`/workers/${workerId}/offboarding`),
+});
+
 export function OffboardingPanel({ workerId }: { workerId: string }) {
   const qc = useQueryClient();
   const me = useCurrentUser();
-  const cases = useQuery({
-    queryKey: ["offboarding", workerId],
-    queryFn: () => get<OffboardingDetail[]>(`/workers/${workerId}/offboarding`),
-  });
+  const cases = useQuery(offboardingCasesQuery(workerId));
 
   const [separation, setSeparation] = useState<Separation>("voluntary");
   const [lastDay, setLastDay] = useState("");
   const [noticeDate, setNoticeDate] = useState("");
   const [reason, setReason] = useState("");
   const [rehire, setRehire] = useState<"" | "yes" | "no">("");
+  const [starting, setStarting] = useState(false);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["offboarding", workerId] });
@@ -58,6 +63,7 @@ export function OffboardingPanel({ workerId }: { workerId: string }) {
       setNoticeDate("");
       setReason("");
       setRehire("");
+      setStarting(false);
       refresh();
     },
   });
@@ -85,33 +91,46 @@ export function OffboardingPanel({ workerId }: { workerId: string }) {
     waiveTask.mutate({ id: t.id, note: note.trim() });
   };
 
+  const closeStart = () => {
+    setStarting(false);
+    start.reset();
+  };
+  const startButton = canManage && !hasOpen && (
+    <Button variant="secondary" size="sm" icon={Plus} onClick={() => setStarting(true)}>Start offboarding</Button>
+  );
+
   return (
-    <div className="card">
-      <h2>Offboarding</h2>
+    <div className="stack">
       <ErrorBanner error={failure ? errorText(failure) : null} />
 
-      {(cases.data ?? []).length === 0 && <p className="muted">This worker is not being offboarded.</p>}
+      {(cases.data ?? []).length === 0 && (
+        <Section title="Offboarding">
+          <EmptyState compact action={startButton}>This worker is not being offboarded.</EmptyState>
+        </Section>
+      )}
 
-      {(cases.data ?? []).map((c) => (
-        <div key={c.id} style={{ marginBottom: 20 }}>
-          <dl className="facts">
-            <dt>Status</dt>
-            <dd>{STATUS_LABELS[c.status]}</dd>
-            <dt>Separation</dt>
-            <dd>{SEPARATION_LABELS[c.separation]}</dd>
-            <dt>Last day</dt>
-            <dd>{c.last_day}</dd>
-            <dt>Notice date</dt>
-            <dd>{c.notice_date ?? "—"}</dd>
-            <dt>Rehire eligible</dt>
-            <dd>{c.rehire_eligible === null ? "Not set" : c.rehire_eligible ? "Yes" : "No"}</dd>
-            {c.reason && (
-              <>
-                <dt>Reason</dt>
-                <dd>{c.reason}</dd>
-              </>
-            )}
-          </dl>
+      {(cases.data ?? []).map((c, i) => (
+        <Section
+          key={c.id}
+          title={SEPARATION_LABELS[c.separation]}
+          description={`Last day ${c.last_day}`}
+          action={
+            <div className="inline">
+              <StatusBadge status={c.status} label={STATUS_LABELS[c.status]} />
+              {i === 0 && startButton}
+            </div>
+          }
+        >
+          <div className="mb-4">
+            <DescriptionList
+              layout="grid"
+              items={[
+                ["Notice date", c.notice_date ?? "—"],
+                ["Rehire eligible", c.rehire_eligible === null ? "Not set" : c.rehire_eligible ? "Yes" : "No"],
+                ...(c.reason ? ([["Reason", c.reason]] as [string, string][]) : []),
+              ]}
+            />
+          </div>
           <Table
             rows={c.tasks}
             empty="No tasks."
@@ -123,7 +142,7 @@ export function OffboardingPanel({ workerId }: { workerId: string }) {
                 header: "Status",
                 cell: (t: OffboardingTask) => (
                   <>
-                    {t.status}
+                    <StatusBadge status={t.status} />
                     {t.note && <small className="muted"><br />{t.note}</small>}
                   </>
                 ),
@@ -142,55 +161,64 @@ export function OffboardingPanel({ workerId }: { workerId: string }) {
                 : []),
             ]}
           />
-        </div>
+        </Section>
       ))}
 
       {canManage && !hasOpen && (
-        <form
-          className="form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (lastDay === "") return;
-            start.mutate({
-              separation,
-              reason: reason.trim() === "" ? null : reason.trim(),
-              notice_date: noticeDate === "" ? null : noticeDate,
-              last_day: lastDay,
-              rehire_eligible: rehire === "" ? null : rehire === "yes",
-            });
-          }}
+        <Drawer
+          open={starting}
+          onClose={closeStart}
+          title="Start offboarding"
+          description="Creates the checklist for this worker's type and last day."
         >
-          <h3>Start offboarding</h3>
-          <div className="row">
-            <Field label="Separation">
-              <select value={separation} onChange={(e) => setSeparation(e.target.value as Separation)}>
-                {(Object.keys(SEPARATION_LABELS) as Separation[]).map((s) => (
-                  <option key={s} value={s}>{SEPARATION_LABELS[s]}</option>
-                ))}
-              </select>
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (lastDay === "") return;
+              start.mutate({
+                separation,
+                reason: reason.trim() === "" ? null : reason.trim(),
+                notice_date: noticeDate === "" ? null : noticeDate,
+                last_day: lastDay,
+                rehire_eligible: rehire === "" ? null : rehire === "yes",
+              });
+            }}
+          >
+            <ErrorBanner error={start.error ? errorText(start.error) : null} />
+            <div className="row">
+              <Field label="Separation">
+                <select value={separation} onChange={(e) => setSeparation(e.target.value as Separation)}>
+                  {(Object.keys(SEPARATION_LABELS) as Separation[]).map((s) => (
+                    <option key={s} value={s}>{SEPARATION_LABELS[s]}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Last day">
+                <input type="date" value={lastDay} onChange={(e) => setLastDay(e.target.value)} />
+              </Field>
+            </div>
+            <div className="row">
+              <Field label="Notice date">
+                <input type="date" value={noticeDate} onChange={(e) => setNoticeDate(e.target.value)} />
+              </Field>
+              <Field label="Rehire eligible">
+                <select value={rehire} onChange={(e) => setRehire(e.target.value as "" | "yes" | "no")}>
+                  <option value="">Not set</option>
+                  <option value="yes">Yes</option>
+                  <option value="no">No</option>
+                </select>
+              </Field>
+            </div>
+            <Field label="Reason">
+              <input value={reason} onChange={(e) => setReason(e.target.value)} />
             </Field>
-            <Field label="Last day">
-              <input type="date" value={lastDay} onChange={(e) => setLastDay(e.target.value)} />
-            </Field>
-          </div>
-          <div className="row">
-            <Field label="Notice date">
-              <input type="date" value={noticeDate} onChange={(e) => setNoticeDate(e.target.value)} />
-            </Field>
-            <Field label="Rehire eligible">
-              <select value={rehire} onChange={(e) => setRehire(e.target.value as "" | "yes" | "no")}>
-                <option value="">Not set</option>
-                <option value="yes">Yes</option>
-                <option value="no">No</option>
-              </select>
-            </Field>
-          </div>
-          <Field label="Reason">
-            <input value={reason} onChange={(e) => setReason(e.target.value)} />
-          </Field>
-          <button type="submit" disabled={start.isPending || lastDay === ""}>Start offboarding</button>
-          <small className="muted">Starting creates the checklist for this worker's type and last day.</small>
-        </form>
+            <div className="form-actions">
+              <button type="submit" disabled={start.isPending || lastDay === ""}>Start offboarding</button>
+              <Button variant="secondary" onClick={closeStart}>Cancel</Button>
+            </div>
+          </form>
+        </Drawer>
       )}
     </div>
   );

@@ -2,8 +2,27 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post, ApiError } from "../lib/api";
-import type { CreatedTimeOffRequest, DayPart, NewMyTimeOffRequest, TimeOffRequest, TimeOffType, TypeBalance } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import type {
+  CreatedTimeOffRequest,
+  DayPart,
+  NewMyTimeOffRequest,
+  TimeOffRequest,
+  TimeOffType,
+  TypeBalance,
+} from "../lib/types";
+import { CalendarClock, Send } from "lucide-react";
+import {
+  Alert,
+  Button,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  PageHeader,
+  Section,
+  StatCard,
+  StatusBadge,
+  Table,
+} from "../components/ui";
 import { hours } from "../components/TimeOffPanel";
 
 /** Most days one request may cover (server limit, crates/core/src/time_off_requests.rs MAX_DAYS). */
@@ -15,8 +34,6 @@ const MAX_DAY_MINUTES = 1440;
 
 const fmtDate = (iso: string) =>
   new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
-
-const words = (s: string) => s.replace(/_/g, " ");
 
 /** Result of turning a date range and hours per day into request days. Weekends are not charged. */
 interface Plan {
@@ -63,32 +80,31 @@ export function MyTimeOffPage() {
 
   return (
     <div className="worker-portal">
-      <PageHeader title="My time off" />
+      <PageHeader title="My time off" back={{ to: "/me", label: "My home" }} />
       <ErrorBanner error={types.error ?? balances.error ?? requests.error} />
 
-      <section className="card portal-task">
-        <h2>Balances</h2>
-        {balances.isPending && <p className="muted">Loading balances…</p>}
-        {balances.data && (
-          <Table
-            rows={balanceRows}
-            empty="No time-off types are set up yet."
-            columns={[
-              { header: "Type", cell: (b) => b.type.name },
-              { header: "Paid", cell: (b) => (b.type.paid ? "Yes" : "No") },
-              {
-                header: "Balance",
-                cell: (b) => (b.type.tracks_balance ? `${hours(b.balance_minutes)} h` : "Not tracked"),
-              },
-            ]}
-          />
-        )}
-      </section>
+      {balances.isPending && <p className="muted">Loading balances…</p>}
+      {balances.data &&
+        (balanceRows.length === 0 ? (
+          <EmptyState compact icon={CalendarClock}>
+            No time-off types are set up yet.
+          </EmptyState>
+        ) : (
+          <div className="stats" aria-label="Balances">
+            {balanceRows.map((b) => (
+              <StatCard
+                key={b.type.id}
+                label={b.type.name}
+                value={b.type.tracks_balance ? `${hours(b.balance_minutes)} h` : "Not tracked"}
+                hint={b.type.paid ? "Paid" : "Unpaid"}
+              />
+            ))}
+          </div>
+        ))}
 
       <RequestForm types={types.data ?? []} balances={balanceRows} />
 
-      <section className="card portal-task">
-        <h2>My requests</h2>
+      <Section title="My requests" className="mt-6">
         {requests.isPending && <p className="muted">Loading requests…</p>}
         {requests.data && (
           <Table
@@ -103,14 +119,14 @@ export function MyTimeOffPage() {
                     : `${fmtDate(r.start_date)} – ${fmtDate(r.end_date)}`,
               },
               { header: "Type", cell: (r) => typeName(r.type_id) },
-              { header: "Hours", cell: (r) => `${hours(r.total_minutes)} h` },
-              { header: "Status", cell: (r) => words(r.status) },
+              { header: "Hours", align: "right", cell: (r) => `${hours(r.total_minutes)} h` },
+              { header: "Status", cell: (r) => <StatusBadge status={r.status} /> },
               { header: "Note", cell: (r) => r.decision_note ?? r.note ?? "" },
-              { header: " ", cell: (r) => <CancelButton request={r} /> },
+              { header: "", key: "actions", cell: (r) => <CancelButton request={r} /> },
             ]}
           />
         )}
-      </section>
+      </Section>
     </div>
   );
 }
@@ -153,15 +169,14 @@ function RequestForm({ types, balances }: { types: TimeOffType[]; balances: Type
   const apiError = create.error instanceof ApiError ? create.error.field("days") : undefined;
 
   return (
-    <section className="card portal-task">
-      <h2>Request time off</h2>
-      <form className="form portal-panel" onSubmit={submit}>
+    <Section title="Request time off">
+      <form className="form" onSubmit={submit}>
         <ErrorBanner error={create.error} />
         {create.isSuccess && (
-          <p className="banner ok">
+          <Alert tone="success">
             Request submitted.
             {skipped.length > 0 && ` ${skipped.length} holiday${skipped.length === 1 ? "" : "s"} not charged.`}
-          </p>
+          </Alert>
         )}
         <Field label="Type">
           <select value={typeId} onChange={(e) => setTypeChoice(e.target.value)} required>
@@ -172,12 +187,14 @@ function RequestForm({ types, balances }: { types: TimeOffType[]; balances: Type
             ))}
           </select>
         </Field>
-        <Field label="First day">
-          <input type="date" value={start} onChange={(e) => setStart(e.target.value)} required />
-        </Field>
-        <Field label="Last day">
-          <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} required />
-        </Field>
+        <div className="row">
+          <Field label="First day">
+            <input type="date" value={start} onChange={(e) => setStart(e.target.value)} required />
+          </Field>
+          <Field label="Last day">
+            <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} required />
+          </Field>
+        </div>
         <Field label="Hours per day">
           <input
             type="number"
@@ -195,22 +212,25 @@ function RequestForm({ types, balances }: { types: TimeOffType[]; balances: Type
         {plan.error && <small className="error">{plan.error}</small>}
         {apiError && <small className="error">{apiError}</small>}
         {plan.days.length > 0 && (
-          <p className="muted">
-            {plan.days.length} weekday{plan.days.length === 1 ? "" : "s"} · {hours(total)} h requested. Weekends are not
-            charged; holidays are skipped when the request is saved.
+          <Alert
+            tone="info"
+            title={`${plan.days.length} weekday${plan.days.length === 1 ? "" : "s"} · ${hours(total)} h requested`}
+          >
+            Weekends are not charged; holidays are skipped when the request is saved.
             {after !== null && ` Balance after this request: ${hours(after)} h.`}
-          </p>
+          </Alert>
         )}
-        <div className="row actions">
-          <button
+        <div className="form-actions">
+          <Button
             type="submit"
+            icon={Send}
             disabled={create.isPending || !typeId || plan.days.length === 0 || plan.error !== null || tooLong}
           >
             {create.isPending ? "Submitting…" : "Submit request"}
-          </button>
+          </Button>
         </div>
       </form>
-    </section>
+    </Section>
   );
 }
 
@@ -226,11 +246,11 @@ function CancelButton({ request }: { request: TimeOffRequest }) {
   });
   if (request.status !== "pending") return null;
   return (
-    <>
-      <button type="button" className="danger" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+    <div className="row-actions">
+      <Button variant="danger" size="sm" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
         {cancel.isPending ? "Cancelling…" : "Cancel"}
-      </button>
+      </Button>
       <ErrorBanner error={cancel.error} />
-    </>
+    </div>
   );
 }

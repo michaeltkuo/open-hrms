@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { ErrorBanner, Field } from "../components/ui";
+import { Alert, ErrorBanner, Field, PublicPage } from "../components/ui";
 
 export function ForgotPage() {
   const [email, setEmail] = useState("");
@@ -19,31 +19,30 @@ export function ForgotPage() {
   }
 
   return (
-    <main className="public-page card">
-      <h1>Forgot password</h1>
+    <PublicPage narrow>
+      <h1>Reset your password</h1>
       {sent ? (
         <>
-          <p>If that email has an account, a link is on its way.</p>
-          <p>
+          <Alert tone="success">If that email has an account, a reset link is on its way.</Alert>
+          <p className="public-foot">
             <a href="/">Back to sign in</a>
           </p>
         </>
       ) : (
         <form className="form" onSubmit={submit}>
+          <p className="lead">We'll email you a link to choose a new password.</p>
           <ErrorBanner error={forgot.error} />
           <Field label="Email">
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
           </Field>
-          <div className="row actions">
-            <button type="submit" disabled={forgot.isPending}>
-              {forgot.isPending ? "Sending…" : "Send reset link"}
-            </button>
-          </div>
-          <p>
+          <button type="submit" disabled={forgot.isPending}>
+            {forgot.isPending ? "Sending…" : "Send reset link"}
+          </button>
+          <p className="public-foot">
             <a href="/">Back to sign in</a>
           </p>
         </form>
       )}
-    </main>
+    </PublicPage>
   );
 }

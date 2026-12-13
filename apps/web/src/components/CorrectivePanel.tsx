@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, get, post } from "../lib/api";
 import type { AccessRole, CorrectiveAction, CorrectiveLevel, CorrectiveStatus, NewCorrectiveAction, PipOutcome } from "../lib/types";
-import { ErrorBanner, Field, Table } from "./ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, Section, StatusBadge, Table } from "./ui";
 import { errorText, useCurrentUser } from "./TimeOffPanel";
 
 const WRITE_ROLES: AccessRole[] = ["owner", "hr_admin", "manager"];
@@ -31,6 +32,12 @@ const OUTCOME_LABELS: Record<PipOutcome, string> = {
 
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : "—");
 
+/** The corrective actions query. The worker page reuses it to hide the Performance tab on 403. */
+export const correctiveActionsQuery = (workerId: string) => ({
+  queryKey: ["corrective-actions", workerId],
+  queryFn: () => get<CorrectiveAction[]>(`/workers/${workerId}/corrective-actions`),
+});
+
 const emptyForm = {
   level: "verbal_warning" as CorrectiveLevel,
   incidentDate: "",
@@ -45,11 +52,9 @@ const emptyForm = {
 export function CorrectivePanel({ workerId }: { workerId: string }) {
   const qc = useQueryClient();
   const me = useCurrentUser();
-  const actions = useQuery({
-    queryKey: ["corrective-actions", workerId],
-    queryFn: () => get<CorrectiveAction[]>(`/workers/${workerId}/corrective-actions`),
-  });
+  const actions = useQuery(correctiveActionsQuery(workerId));
   const [form, setForm] = useState(emptyForm);
+  const [drafting, setDrafting] = useState(false);
   const [closing, setClosing] = useState<{ id: string; outcome: PipOutcome | "" } | null>(null);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["corrective-actions", workerId] });
@@ -58,6 +63,7 @@ export function CorrectivePanel({ workerId }: { workerId: string }) {
     mutationFn: (body: NewCorrectiveAction) => post<CorrectiveAction>(`/workers/${workerId}/corrective-actions`, body),
     onSuccess: () => {
       setForm(emptyForm);
+      setDrafting(false);
       refresh();
     },
   });
@@ -105,9 +111,22 @@ export function CorrectivePanel({ workerId }: { workerId: string }) {
   const closeNeedsOutcome = closeTarget?.level === "pip";
   const failure = draft.error ?? issue.error ?? close.error ?? actions.error;
 
+  const closeDraft = () => {
+    setDrafting(false);
+    draft.reset();
+  };
+  const closeClose = () => {
+    setClosing(null);
+    close.reset();
+  };
+
   return (
-    <div className="card">
-      <h2>Corrective actions</h2>
+    <Section
+      title="Corrective actions"
+      action={canWrite && (
+        <Button variant="secondary" size="sm" icon={Plus} onClick={() => setDrafting(true)}>New draft</Button>
+      )}
+    >
       <ErrorBanner error={failure ? errorText(failure) : null} />
 
       <Table
@@ -131,7 +150,7 @@ export function CorrectivePanel({ workerId }: { workerId: string }) {
             header: "Status",
             cell: (a: CorrectiveAction) => (
               <>
-                {STATUS_LABELS[a.status]}
+                <StatusBadge status={a.status} label={STATUS_LABELS[a.status]} />
                 {a.issued_at && <small className="muted"><br />Issued {day(a.issued_at)}</small>}
                 {a.acknowledged_at && <small className="muted"><br />Acknowledged {day(a.acknowledged_at)}</small>}
                 {a.outcome && <small className="muted"><br />Outcome: {OUTCOME_LABELS[a.outcome]}</small>}
@@ -156,74 +175,84 @@ export function CorrectivePanel({ workerId }: { workerId: string }) {
         ]}
       />
 
-      {closing && closeTarget && (
-        <form
-          className="form"
-          style={{ marginTop: 12 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (closeNeedsOutcome && closing.outcome === "") return;
-            close.mutate({ id: closing.id, outcome: closing.outcome === "" ? null : closing.outcome });
-          }}
-        >
-          <h3>Close {LEVEL_LABELS[closeTarget.level].toLowerCase()}</h3>
-          {closeNeedsOutcome && (
-            <Field label="Outcome">
-              <select value={closing.outcome} onChange={(e) => setClosing({ id: closing.id, outcome: e.target.value as PipOutcome | "" })}>
-                <option value="">Choose an outcome</option>
-                {(Object.keys(OUTCOME_LABELS) as PipOutcome[]).map((o) => (
-                  <option key={o} value={o}>{OUTCOME_LABELS[o]}</option>
-                ))}
-              </select>
-            </Field>
-          )}
-          <div className="row-actions">
-            <button type="submit" disabled={close.isPending || (closeNeedsOutcome && closing.outcome === "")}>Close action</button>
-            <button type="button" className="link" onClick={() => setClosing(null)}>Cancel</button>
-          </div>
-        </form>
-      )}
+      <Drawer
+        open={!!(closing && closeTarget)}
+        onClose={closeClose}
+        title={closeTarget ? `Close ${LEVEL_LABELS[closeTarget.level].toLowerCase()}` : "Close action"}
+      >
+        {closing && closeTarget && (
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (closeNeedsOutcome && closing.outcome === "") return;
+              close.mutate({ id: closing.id, outcome: closing.outcome === "" ? null : closing.outcome });
+            }}
+          >
+            <ErrorBanner error={close.error ? errorText(close.error) : null} />
+            {closeNeedsOutcome && (
+              <Field label="Outcome">
+                <select value={closing.outcome} onChange={(e) => setClosing({ id: closing.id, outcome: e.target.value as PipOutcome | "" })}>
+                  <option value="">Choose an outcome</option>
+                  {(Object.keys(OUTCOME_LABELS) as PipOutcome[]).map((o) => (
+                    <option key={o} value={o}>{OUTCOME_LABELS[o]}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <div className="form-actions">
+              <button type="submit" disabled={close.isPending || (closeNeedsOutcome && closing.outcome === "")}>Close action</button>
+              <Button variant="secondary" onClick={closeClose}>Cancel</Button>
+            </div>
+          </form>
+        )}
+      </Drawer>
 
       {canWrite && (
-        <form className="form" style={{ marginTop: 24 }} onSubmit={(e) => { e.preventDefault(); if (canDraft) submit(); }}>
-          <h3>New draft</h3>
-          <div className="row">
-            <Field label="Level">
-              <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value as CorrectiveLevel })}>
-                {(Object.keys(LEVEL_LABELS) as CorrectiveLevel[]).map((l) => (
-                  <option key={l} value={l}>{LEVEL_LABELS[l]}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Incident date">
-              <input type="date" value={form.incidentDate} onChange={(e) => setForm({ ...form, incidentDate: e.target.value })} />
-            </Field>
-          </div>
-          {isPip && (
+        <Drawer open={drafting} onClose={closeDraft} title="New corrective action" description="Saved as a draft until issued." wide>
+          <form className="form" onSubmit={(e) => { e.preventDefault(); if (canDraft) submit(); }}>
+            <ErrorBanner error={draft.error ? errorText(draft.error) : null} />
             <div className="row">
-              <Field label="Plan starts">
-                <input type="date" value={form.pipStart} onChange={(e) => setForm({ ...form, pipStart: e.target.value })} />
+              <Field label="Level">
+                <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value as CorrectiveLevel })}>
+                  {(Object.keys(LEVEL_LABELS) as CorrectiveLevel[]).map((l) => (
+                    <option key={l} value={l}>{LEVEL_LABELS[l]}</option>
+                  ))}
+                </select>
               </Field>
-              <Field label="Review date (plan ends)">
-                <input type="date" value={form.pipEnd} onChange={(e) => setForm({ ...form, pipEnd: e.target.value })} />
+              <Field label="Incident date">
+                <input type="date" value={form.incidentDate} onChange={(e) => setForm({ ...form, incidentDate: e.target.value })} />
               </Field>
             </div>
-          )}
-          <Field label="Summary">
-            <input value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} />
-          </Field>
-          <Field label="Details">
-            <textarea rows={3} value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} />
-          </Field>
-          <Field label="Expectations">
-            <textarea rows={2} value={form.expectations} onChange={(e) => setForm({ ...form, expectations: e.target.value })} />
-          </Field>
-          <Field label="Consequences">
-            <textarea rows={2} value={form.consequences} onChange={(e) => setForm({ ...form, consequences: e.target.value })} />
-          </Field>
-          <button type="submit" disabled={draft.isPending || !canDraft}>Save draft</button>
-        </form>
+            {isPip && (
+              <div className="row">
+                <Field label="Plan starts">
+                  <input type="date" value={form.pipStart} onChange={(e) => setForm({ ...form, pipStart: e.target.value })} />
+                </Field>
+                <Field label="Review date (plan ends)">
+                  <input type="date" value={form.pipEnd} onChange={(e) => setForm({ ...form, pipEnd: e.target.value })} />
+                </Field>
+              </div>
+            )}
+            <Field label="Summary">
+              <input value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} />
+            </Field>
+            <Field label="Details">
+              <textarea rows={3} value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} />
+            </Field>
+            <Field label="Expectations">
+              <textarea rows={2} value={form.expectations} onChange={(e) => setForm({ ...form, expectations: e.target.value })} />
+            </Field>
+            <Field label="Consequences">
+              <textarea rows={2} value={form.consequences} onChange={(e) => setForm({ ...form, consequences: e.target.value })} />
+            </Field>
+            <div className="form-actions">
+              <button type="submit" disabled={draft.isPending || !canDraft}>Save draft</button>
+              <Button variant="secondary" onClick={closeDraft}>Cancel</Button>
+            </div>
+          </form>
+        </Drawer>
       )}
-    </div>
+    </Section>
   );
 }

@@ -2,20 +2,12 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { Plus } from "lucide-react";
 import { get } from "../lib/api";
 import type { Offer, OfferStatus } from "../lib/types";
-import { ErrorBanner, PageHeader, Table } from "../components/ui";
+import { ErrorBanner, Field, FilterBar, PageHeader, StatusBadge, Table, humanize } from "../components/ui";
 
-const STATUSES: { value: OfferStatus; label: string }[] = [
-  { value: "draft", label: "Draft" },
-  { value: "sent", label: "Sent" },
-  { value: "accepted", label: "Accepted" },
-  { value: "declined", label: "Declined" },
-  { value: "expired", label: "Expired" },
-  { value: "void", label: "Void" },
-];
-
-const statusLabel = (s: OfferStatus) => STATUSES.find((x) => x.value === s)?.label ?? s;
+const STATUSES: OfferStatus[] = ["draft", "sent", "accepted", "declined", "expired", "void"];
 
 export function OffersPage() {
   const [status, setStatus] = useState<"" | OfferStatus>("");
@@ -26,31 +18,36 @@ export function OffersPage() {
     <>
       <PageHeader
         title="Offers"
-        action={<Link className="button" to="/offers/new">New offer</Link>}
+        description="Offer letters sent to candidates."
+        action={
+          <Link className="btn" to="/offers/new">
+            <Plus size={16} aria-hidden />
+            New offer
+          </Link>
+        }
       />
-      <ErrorBanner error={list.error} />
-      <div className="row-actions">
-        <label className="field">
-          <span>Status</span>
+      <FilterBar>
+        <Field label="Status">
           <select value={status} onChange={(e) => setStatus(e.target.value as "" | OfferStatus)}>
             <option value="">All</option>
             {STATUSES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
+              <option key={s} value={s}>
+                {humanize(s)}
               </option>
             ))}
           </select>
-        </label>
-      </div>
+        </Field>
+      </FilterBar>
+      <ErrorBanner error={list.error} />
       <Table
         rows={list.data ?? []}
-        empty={status ? `No ${statusLabel(status).toLowerCase()} offers.` : "No offers yet. Create one to start."}
+        empty={status ? `No ${humanize(status).toLowerCase()} offers.` : "No offers yet. Create one to start."}
         columns={[
           { header: "Candidate", cell: (o) => <Link to={`/offers/${o.id}`}>{`${o.candidate_first_name} ${o.candidate_last_name}`}</Link> },
           { header: "Type", cell: (o) => (o.worker_type === "contractor" ? "Contractor" : "Employee") },
           { header: "Start date", cell: (o) => o.start_date },
           { header: "Expires", cell: (o) => o.expires_on },
-          { header: "Status", cell: (o) => statusLabel(o.status) },
+          { header: "Status", cell: (o) => <StatusBadge status={o.status} /> },
           { header: "Sent", cell: (o) => (o.sent_at ? new Date(o.sent_at).toLocaleDateString("en-US") : "—") },
         ]}
       />

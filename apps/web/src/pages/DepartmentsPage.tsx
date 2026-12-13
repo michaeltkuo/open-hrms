@@ -3,7 +3,8 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, get, patch, post } from "../lib/api";
 import type { Department, NewDepartment, UpdateDepartment } from "../lib/types";
-import { ErrorBanner, Field, PageHeader, Table } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Button, Drawer, ErrorBanner, Field, PageHeader, StatusBadge, Table } from "../components/ui";
 
 type Row = { dept: Department; depth: number };
 
@@ -53,16 +54,26 @@ export function DepartmentsPage() {
   });
   const [form, setForm] = useState<Form>(emptyForm);
   const [editing, setEditing] = useState<Department | null>(null);
+  const [open, setOpen] = useState(false);
   const rows = useMemo(() => flattenTree(list.data ?? []), [list.data]);
   const nameOf = (id: string | null) => list.data?.find((d) => d.id === id)?.name ?? "—";
 
   const cancelEdit = () => {
     setEditing(null);
     setForm(emptyForm);
+    setOpen(false);
+    create.reset();
+    update.reset();
+  };
+  const startNew = () => {
+    setEditing(null);
+    setForm(emptyForm);
+    setOpen(true);
   };
   const startEdit = (d: Department) => {
     setEditing(d);
     setForm(formFrom(d));
+    setOpen(true);
   };
 
   const create = useMutation({
@@ -75,7 +86,7 @@ export function DepartmentsPage() {
       return post<Department>("/departments", body);
     },
     onSuccess: () => {
-      setForm(emptyForm);
+      cancelEdit();
       qc.invalidateQueries({ queryKey: ["departments"] });
     },
   });
@@ -101,37 +112,41 @@ export function DepartmentsPage() {
 
   return (
     <>
-      <PageHeader title="Departments" />
+      <PageHeader
+        title="Departments"
+        description="Teams and units, nested by parent."
+        action={<Button icon={Plus} onClick={startNew}>Add department</Button>}
+      />
       <ErrorBanner error={list.error ?? toggle.error} />
       <Table
         rows={rows}
-        empty="No departments yet. Add a team or unit below."
+        empty="No departments yet. Add a team or unit."
         columns={[
-          { header: "Name", cell: (r) => <span style={{ paddingLeft: r.depth * 20 }}>{r.depth > 0 && "↳ "}{r.dept.name}</span> },
+          { header: "Name", cell: (r) => <span>{r.depth > 0 && `${"\u00a0".repeat(r.depth * 4)}↳ `}{r.dept.name}</span> },
           { header: "Code", cell: (r) => r.dept.code ?? "—" },
           { header: "Parent", cell: (r) => nameOf(r.dept.parent_id) },
-          { header: "Status", cell: (r) => (r.dept.active ? "Active" : "Inactive") },
+          { header: "Status", cell: (r) => <StatusBadge status={r.dept.active ? "active" : "inactive"} /> },
           {
             header: "",
             cell: (r) => (
-              <>
-                <button className="link" onClick={() => startEdit(r.dept)}>Edit</button>{" "}
+              <div className="row-actions">
+                <button className="link" onClick={() => startEdit(r.dept)}>Edit</button>
                 <button className="link" onClick={() => toggle.mutate(r.dept)}>{r.dept.active ? "Deactivate" : "Activate"}</button>
-              </>
+              </div>
             ),
           },
         ]}
       />
 
+      <Drawer open={open} onClose={cancelEdit} title={editing ? `Edit ${editing.name}` : "Add department"}>
       <form
-        className="card form"
+        className="form"
         onSubmit={(e) => {
           e.preventDefault();
           if (editing) update.mutate(editing);
           else create.mutate();
         }}
       >
-        <h2>{editing ? `Edit ${editing.name}` : "Add department"}</h2>
         {err && !err.fields.length && <ErrorBanner error={err} />}
         <Field label="Name" error={err?.field("name")}>
           <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -147,11 +162,14 @@ export function DepartmentsPage() {
             </select>
           </Field>
         </div>
-        <button type="submit" disabled={create.isPending || update.isPending}>
-          {editing ? "Save changes" : "Add department"}
-        </button>
-        {editing && <button type="button" className="link" onClick={cancelEdit}>Cancel</button>}
+        <div className="form-actions">
+          <button type="submit" disabled={create.isPending || update.isPending}>
+            {editing ? "Save changes" : "Add department"}
+          </button>
+          <Button variant="secondary" onClick={cancelEdit}>Cancel</Button>
+        </div>
       </form>
+      </Drawer>
     </>
   );
 }
